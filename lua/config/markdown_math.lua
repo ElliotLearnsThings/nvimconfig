@@ -3,7 +3,8 @@
 --   * body text color; inline formulas in text style, all at one size
 --   * inline formulas and blocks drawn at the same scale
 --   * wide formulas typeset in full instead of cut off at the page edge
---   * inline formulas drawn over their source, so lines with math wrap less early
+--   * lines with inline math wrap at their rendered width (Neovim 0.13+ wraps at the
+--     concealed width; older versions draw formulas over their source instead)
 --   * only the formula under the cursor shows its source, and a block being edited
 --     keeps its result below it
 --   * in insert mode, images update once typing pauses
@@ -82,6 +83,11 @@ local function is_block(p)
 end
 
 local placeholder = vim.fn.nr2char(0x10EEEE) -- starts each cell of an image
+
+-- Neovim 0.13 made 'wrap' conceal-aware: lines wrap at their extmark-concealed width,
+-- so snacks' own layout (image beside its concealed source) wraps right and the
+-- over_source() workaround below only applies to older versions.
+local wrap_is_conceal_aware = vim.fn.has("nvim-0.13") == 1
 
 --- Neovim wraps a line as if its concealed text were still there (neovim/neovim#14409),
 --- and snacks inserts an inline formula's image beside its concealed source, so the
@@ -190,6 +196,52 @@ local function swap(inl, found)
 	end
 end
 
+---@param fn function
+---@param name string
+---@return any value, integer? index
+local function upvalue(fn, name)
+	for i = 1, math.huge do
+		local n, v = debug.getupvalue(fn, i)
+		if n == nil then
+			return nil
+		elseif n == name then
+			return v, i
+		end
+	end
+end
+
+--- Faster math renders, by reaching into snacks.image.convert's locals:
+---   * pdflatex before tectonic. Same output for these formula files (standard
+---     packages only), but tectonic sets up XeTeX on every run: ~2.2 s vs ~0.6 s per
+---     formula on the phone. tectonic stays as the fallback.
+---   * as many conversions at once as there are cores (snacks: 3).
+--- Leaves snacks alone if its internals have changed.
+local function faster_convert()
+	local convert = require("snacks.image.convert")
+	local Convert = upvalue(convert.convert, "Convert")
+	local commands = Convert and Convert._resolve and upvalue(Convert._resolve, "commands")
+	local tex = commands and commands.tex
+	if tex and type(tex.cmd) == "table" and not tex.cmd.cmd then
+		table.sort(tex.cmd, function(a, b)
+			return a.cmd == "pdflatex" and b.cmd ~= "pdflatex"
+		end)
+	end
+	-- MAX_PROCS lives in schedule(), which the Convert methods call.
+	for _, fn in pairs(Convert or {}) do
+		if type(fn) == "function" then
+			local schedule = upvalue(fn, "schedule")
+			local i = nil ---@type integer?
+			if schedule then
+				i = select(2, upvalue(schedule, "MAX_PROCS"))
+			end
+			if i then
+				debug.setupvalue(schedule, i, math.max(3, #vim.uv.cpu_info()))
+				break
+			end
+		end
+	end
+end
+
 -- Merged into the snacks `image` opts.
 M.opts = {
 	math = { latex = { font_size = "Large" } }, -- see em_pt
@@ -213,6 +265,8 @@ M.opts = {
 }
 
 function M.setup()
+	faster_convert()
+
 	-- Math in the body text color, as in a typeset document. Snacks defaults to
 	-- `Special`, which is orange in gruvbox. Re-linked after `:colorscheme` clears it.
 	local function math_hl()
@@ -290,14 +344,15 @@ function M.setup()
 		return ret
 	end
 
-	-- An inline formula is drawn over its source, see over_source(). A revealed math
+	-- Before Neovim 0.13, an inline formula is drawn over its source, see over_source()
+	-- and wrap_is_conceal_aware. A revealed math
 	-- block shows its whole source with the result below it. Snacks blanked the image
 	-- and kept the extra source lines concealed, so only the first line and the cursor
 	-- line of a multi-line block were visible.
 	local render = placement._render
 	function placement:_render(extmarks)
 		if not self.hidden then
-			if self.img.src:find("%.mathinline%.tex$") then
+			if not wrap_is_conceal_aware and self.img.src:find("%.mathinline%.tex$") then
 				extmarks = over_source(self.buf, extmarks)
 			end
 			return render(self, extmarks)

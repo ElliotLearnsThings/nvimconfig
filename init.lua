@@ -14,6 +14,7 @@ require("config.marker_config")
 require("config.toggleterm_config")
 require("config.dap_config")
 require("config.avante_toggle")
+require("config.tex_view")
 
 vim.opt.clipboard:append { 'unnamedplus' }
 vim.opt.relativenumber = true
