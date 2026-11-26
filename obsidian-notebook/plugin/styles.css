@@ -1,0 +1,246 @@
+/* Notebook Runner. Theme variables throughout, so it follows the active theme
+   (the black mobile one included); outcome colours are Tailwind's green and red. */
+
+body {
+  --notebook-ok: #16a34a; /* green-600: readable on light backgrounds */
+  --notebook-failed: #dc2626; /* red-600 */
+  --notebook-ok-rgb: 22 163 74;
+  --notebook-failed-rgb: 220 38 38;
+}
+
+.theme-dark {
+  --notebook-ok: #22c55e; /* green-500 */
+  --notebook-failed: #ef4444; /* red-500 */
+  --notebook-ok-rgb: 34 197 94;
+  --notebook-failed-rgb: 239 68 68;
+}
+
+/* ---- Run bar, under every python and julia block ---- */
+
+/* The second selector outranks Obsidian's display: block on every editor widget */
+.notebook-run-bar,
+.markdown-source-view.mod-cm6 .cm-content > .notebook-run-bar {
+  display: flex;
+}
+
+.notebook-run-bar {
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--size-4-2);
+  min-width: 0;
+  /* Room between the code block and the button. Padding, not margin: Obsidian
+     resets the margins of editor widgets */
+  padding: var(--size-4-2) 0;
+  font-size: var(--font-ui-smaller);
+  line-height: 1;
+  color: var(--text-muted);
+}
+
+.notebook-run-status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-monospace);
+}
+
+.notebook-run-status[data-state="ok"] {
+  color: var(--notebook-ok);
+}
+
+.notebook-run-status[data-state="failed"] {
+  color: var(--notebook-failed);
+}
+
+.notebook-run-status[data-state="skipped"] {
+  color: var(--text-faint);
+}
+
+/* Specific enough to replace Obsidian's (mobile) button look */
+.notebook-run-bar button.notebook-run-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: var(--size-2-3);
+  /* fits "Running…" too, so the button keeps its size when the label changes */
+  min-width: 8.5rem;
+  height: 30px;
+  margin: 0;
+  padding: 0 var(--size-4-3);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 999px;
+  background-color: var(--background-primary);
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    color 150ms ease,
+    border-color 150ms ease,
+    background-color 150ms ease;
+}
+
+.notebook-run-bar button.notebook-run-button:hover:not(:disabled) {
+  border-color: var(--background-modifier-border-hover);
+  background-color: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.notebook-run-bar button.notebook-run-button:focus-visible {
+  box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+}
+
+.notebook-run-bar button.notebook-run-button:disabled {
+  cursor: progress;
+  opacity: 1;
+}
+
+.notebook-run-icon {
+  display: inline-flex;
+}
+
+.notebook-run-icon svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Tailwind's animate-spin */
+.notebook-spinner {
+  width: 14px;
+  height: 14px;
+  animation: notebook-spin 1s linear infinite;
+}
+
+@keyframes notebook-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* The outcome of the run that just covered the block, fading over duration-1000 */
+.notebook-run-bar button.notebook-run-button.is-flash-ok {
+  animation: notebook-flash-ok 1000ms ease-out;
+}
+
+.notebook-run-bar button.notebook-run-button.is-flash-failed {
+  animation: notebook-flash-failed 1000ms ease-out;
+}
+
+@keyframes notebook-flash-ok {
+  from {
+    border-color: var(--notebook-ok);
+    background-color: rgb(var(--notebook-ok-rgb) / 0.2);
+    color: var(--notebook-ok);
+  }
+}
+
+@keyframes notebook-flash-failed {
+  from {
+    border-color: var(--notebook-failed);
+    background-color: rgb(var(--notebook-failed-rgb) / 0.2);
+    color: var(--notebook-failed);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notebook-run-bar button.notebook-run-button.is-flash-ok,
+  .notebook-run-bar button.notebook-run-button.is-flash-failed {
+    animation: none;
+  }
+
+  .notebook-spinner {
+    animation-duration: 2s;
+  }
+}
+
+/* ---- Output box: a code block with a green tint ---- */
+
+.notebook-output-cell {
+  padding-bottom: var(--size-4-3);
+}
+
+.notebook-output {
+  position: relative;
+  padding: var(--size-4-3) var(--size-4-4);
+  border-radius: var(--code-radius);
+  background-color: color-mix(in srgb, var(--code-background) 93%, rgb(var(--notebook-ok-rgb)));
+  color: var(--code-normal);
+  font-family: var(--font-monospace);
+  font-size: var(--code-size);
+  line-height: var(--line-height-normal);
+}
+
+/* Same place and look as the language label of a code block */
+.notebook-output-flair {
+  position: absolute;
+  top: var(--size-2-3);
+  right: var(--size-2-3);
+  padding: var(--size-2-2) var(--size-4-2);
+  border-radius: var(--radius-s);
+  color: var(--text-muted);
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-smaller);
+  line-height: 1;
+  pointer-events: none;
+}
+
+.notebook-output-plots {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--size-4-3);
+  /* clear the label */
+  padding-top: var(--size-4-4);
+}
+
+/* Scaled down to the box on a phone, never blown up past their own size */
+.notebook-output-plots img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-s);
+}
+
+.notebook-output-missing {
+  align-self: stretch;
+  color: var(--text-faint);
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-smaller);
+}
+
+.notebook-output-plots + .notebook-output-text {
+  margin-top: var(--size-4-3);
+}
+
+.notebook-output pre.notebook-output-text {
+  /* reading view gives every pre room for a copy button */
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.notebook-output pre.notebook-output-text code {
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+}
+
+/* ---- The notebook's markers when they are text (source mode, or selected) ---- */
+
+.markdown-source-view.mod-cm6 .cm-line.notebook-marker {
+  color: var(--text-faint);
+  font-family: var(--font-monospace);
+  font-size: var(--font-smallest);
+}
+
+/* Reading view sections folded into the output box */
+.notebook-hidden {
+  display: none;
+}

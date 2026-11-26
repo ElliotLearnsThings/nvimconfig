@@ -1,0 +1,9 @@
+{
+  "id": "notebook-runner",
+  "name": "Notebook Runner",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Run python and julia code blocks through the Neovim notebook server in Termux.",
+  "author": "ElliotLearnsThings",
+  "isDesktopOnly": false
+}

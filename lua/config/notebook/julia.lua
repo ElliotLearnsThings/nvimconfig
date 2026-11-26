@@ -446,6 +446,11 @@ function M.run(buf, stop_at)
   end)()
 end
 
+-- True while a run (or the rerun queued behind it) is in flight for `buf`
+function M.is_running(buf)
+  return running[require("config.notebook").util.resolve_buf(buf)] ~= nil
+end
+
 -- Throw the process and every stored output away, then run the buffer from the top
 function M.restart(buf)
   buf = require("config.notebook").util.resolve_buf(buf)

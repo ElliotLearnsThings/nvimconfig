@@ -632,6 +632,11 @@ function M.run(buf, stop_at)
   end))
 end
 
+-- True while a run (or the rerun queued behind it) is in flight for `buf`
+function M.is_running(buf)
+  return running[resolve_buf(buf)] ~= nil
+end
+
 function M.setup()
   local group = vim.api.nvim_create_augroup("NotebookMarkdown", { clear = true })
   vim.api.nvim_create_autocmd("BufWritePost", {
