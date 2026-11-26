@@ -31,12 +31,9 @@ var DEFAULT_SETTINGS = {
   serverUrl: "http://127.0.0.1:7321",
   secret: "",
   assetsFolder: "_notebook",
-  autoRun: true,
-  autoRunDelayMs: 500,
   showButtons: true,
   revealOnRun: true
 };
-var MIN_AUTO_RUN_DELAY_MS = 200;
 var ERROR_MS = 1e4;
 var WARN_MS = 6e3;
 var LANGS = { python: "python", py: "python", julia: "julia", jl: "julia" };
@@ -179,9 +176,6 @@ function outputCells(lines, blocks) {
   }
   return cells;
 }
-function codeSignature(text) {
-  return findCodeBlocks(text).map((b) => `${b.lang}\0${b.code}`).join("");
-}
 var SAFE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
 var PLOT_NAME = /^(py|jl)-[0-9a-f]{12}-\d+\.png$/;
 function base64ToBytes(b64) {
@@ -305,7 +299,6 @@ async function runNote(deps, notePath2, untilLine) {
   }
   await deps.note.save();
   const snapshot = await deps.note.read();
-  deps.started?.(snapshot);
   const headers = {
     "X-Notebook-Secret": settings.secret,
     // Header values must be ASCII; the server decodes this
@@ -424,26 +417,6 @@ var Reveals = class {
     if (rest.length > 0) this.pending.set(path, rest);
     else this.pending.delete(path);
     return done.map((r) => r.key);
-  }
-};
-var AutoRun = class {
-  constructor() {
-    this.seen = /* @__PURE__ */ new Map();
-  }
-  remember(path, text) {
-    this.seen.set(path, codeSignature(text));
-  }
-  /** True when the code changed since it was last seen; records the new code */
-  shouldRun(path, text) {
-    const signature = codeSignature(text);
-    const previous = this.seen.get(path);
-    this.seen.set(path, signature);
-    return previous !== void 0 && previous !== signature && signature !== "";
-  }
-  rename(from, to) {
-    const signature = this.seen.get(from);
-    this.seen.delete(from);
-    if (signature !== void 0) this.seen.set(to, signature);
   }
 };
 
@@ -702,8 +675,6 @@ var NotebookPlugin = class extends import_obsidian3.Plugin {
       (path, until) => this.runOnce(path, until),
       () => this.refreshViews()
     );
-    this.auto = new AutoRun();
-    this.timers = /* @__PURE__ */ new Map();
     /** When each note's last run ended, and what it covered */
     this.finished = /* @__PURE__ */ new Map();
     /** Blocks whose output the user hid (see hiddenKey); kept for the session */
@@ -738,30 +709,11 @@ var NotebookPlugin = class extends import_obsidian3.Plugin {
         return true;
       }
     });
-    this.addCommand({
-      id: "toggle-auto-run",
-      name: "Toggle auto-run on save",
-      callback: async () => {
-        this.settings.autoRun = !this.settings.autoRun;
-        await this.saveSettings();
-        new import_obsidian3.Notice(`notebook: auto-run ${this.settings.autoRun ? "on" : "off"}`);
-      }
-    });
-    this.registerEvent(this.app.workspace.on("file-open", (file) => void this.remember(file)));
-    this.registerEvent(this.app.vault.on("modify", (file) => this.onModify(file)));
-    this.registerEvent(this.app.vault.on("rename", (file, old) => this.auto.rename(old, file.path)));
-    this.app.workspace.onLayoutReady(() => {
-      for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
-        if (leaf.view instanceof import_obsidian3.MarkdownView) void this.remember(leaf.view.file);
-      }
-    });
-  }
-  onunload() {
-    for (const timer of this.timers.values()) window.clearTimeout(timer);
-    this.timers.clear();
   }
   async loadSettings() {
-    this.settings = { ...DEFAULT_SETTINGS, ...await this.loadData() };
+    const saved = await this.loadData() ?? {};
+    const known = Object.fromEntries(Object.entries(saved).filter(([key]) => key in DEFAULT_SETTINGS));
+    this.settings = { ...DEFAULT_SETTINGS, ...known };
   }
   async saveSettings() {
     await this.saveData(this.settings);
@@ -801,29 +753,6 @@ var NotebookPlugin = class extends import_obsidian3.Plugin {
   }
   refreshViews() {
     for (const view of this.views) view.dispatch({ effects: refreshEffect.of(null) });
-  }
-  // Auto-run
-  async remember(file) {
-    if (!isNote(file)) return;
-    try {
-      this.auto.remember(file.path, await this.app.vault.cachedRead(file));
-    } catch (err) {
-      console.error("notebook: could not read", file.path, err);
-    }
-  }
-  onModify(file) {
-    if (!this.settings.autoRun || !isNote(file) || !this.viewFor(file)) return;
-    window.clearTimeout(this.timers.get(file.path));
-    const delay = Math.max(MIN_AUTO_RUN_DELAY_MS, this.settings.autoRunDelayMs);
-    const timer = window.setTimeout(async () => {
-      this.timers.delete(file.path);
-      try {
-        if (this.auto.shouldRun(file.path, await this.app.vault.read(file))) void this.queue.run(file.path);
-      } catch (err) {
-        console.error("notebook: auto-run skipped", file.path, err);
-      }
-    }, delay);
-    this.timers.set(file.path, timer);
   }
   // Reading view: the same cell as live preview, under each code block
   decorateReading(el, ctx) {
@@ -898,9 +827,7 @@ var NotebookPlugin = class extends import_obsidian3.Plugin {
       },
       note: this.noteIO(file),
       vault: this.vaultIO(),
-      notify: (message, timeout) => new import_obsidian3.Notice(message, timeout),
-      // Saving for the run fires a modify; it must not queue an auto-run behind it
-      started: (snapshot) => this.auto.remember(file.path, snapshot)
+      notify: (message, timeout) => new import_obsidian3.Notice(message, timeout)
     };
   }
   viewFor(file) {
@@ -1026,22 +953,6 @@ ${String(err)}`, ERROR_MS);
         await save();
       })
     );
-    new import_obsidian3.Setting(containerEl).setName("Auto-run").setDesc("Run a note's code blocks when a save changes its code.").addToggle(
-      (toggle) => toggle.setValue(settings.autoRun).onChange(async (value) => {
-        settings.autoRun = value;
-        await save();
-      })
-    );
-    new import_obsidian3.Setting(containerEl).setName("Auto-run delay").setDesc(`Milliseconds to wait after a save before running (at least ${MIN_AUTO_RUN_DELAY_MS}).`).addText((text) => {
-      text.inputEl.type = "number";
-      text.setValue(String(settings.autoRunDelayMs)).onChange(async (value) => {
-        const ms = Number(value);
-        if (Number.isFinite(ms) && ms >= 0) {
-          settings.autoRunDelayMs = ms;
-          await save();
-        }
-      });
-    });
     new import_obsidian3.Setting(containerEl).setName("Show output after a run").setDesc("When a block's Run to here is done, show that block's output if it was hidden.").addToggle(
       (toggle) => toggle.setValue(settings.revealOnRun).onChange(async (value) => {
         settings.revealOnRun = value;

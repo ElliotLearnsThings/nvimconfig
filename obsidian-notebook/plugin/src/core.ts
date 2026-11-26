@@ -9,8 +9,6 @@ export interface Settings {
   secret: string;
   /** Vault folder the plots are stored in, one subfolder per note */
   assetsFolder: string;
-  autoRun: boolean;
-  autoRunDelayMs: number;
   showButtons: boolean;
   /** A block's Run to here shows its output again when the run is done */
   revealOnRun: boolean;
@@ -20,14 +18,10 @@ export const DEFAULT_SETTINGS: Settings = {
   serverUrl: "http://127.0.0.1:7321",
   secret: "",
   assetsFolder: "_notebook",
-  autoRun: true,
-  autoRunDelayMs: 500,
   showButtons: true,
   revealOnRun: true,
 };
 
-/** Never auto-run sooner than this after a save (see AutoRun) */
-export const MIN_AUTO_RUN_DELAY_MS = 200;
 
 export const ERROR_MS = 10000;
 export const WARN_MS = 6000;
@@ -246,13 +240,6 @@ export function outputCells(lines: string[], blocks: CodeBlock[]): OutputCell[] 
   return cells;
 }
 
-/** Identifies the runnable code of a note; prose and outputs do not change it */
-export function codeSignature(text: string): string {
-  return findCodeBlocks(text)
-    .map((b) => `${b.lang}\u0000${b.code}`)
-    .join("\u0001");
-}
-
 // ---------------------------------------------------------------------------
 // Plots
 // ---------------------------------------------------------------------------
@@ -462,8 +449,6 @@ export interface RunDeps {
   note: NoteIO;
   vault: VaultIO;
   notify(message: string, timeoutMs: number): void;
-  /** Called with the text the run is based on, once it is on disk */
-  started?(snapshot: string): void;
 }
 
 export interface RunResponse {
@@ -522,7 +507,6 @@ export async function runNote(deps: RunDeps, notePath: string, untilLine?: numbe
   }
   await deps.note.save();
   const snapshot = await deps.note.read();
-  deps.started?.(snapshot);
 
   const headers: Record<string, string> = {
     "X-Notebook-Secret": settings.secret,
@@ -676,31 +660,5 @@ export class Reveals {
     if (rest.length > 0) this.pending.set(path, rest);
     else this.pending.delete(path);
     return done.map((r) => r.key);
-  }
-}
-
-/**
- * Decides when a save should run a note: only when its code changed since it was
- * opened or last run, so saves of prose, and of the outputs a run inserts, do not.
- */
-export class AutoRun {
-  private readonly seen = new Map<string, string>();
-
-  remember(path: string, text: string): void {
-    this.seen.set(path, codeSignature(text));
-  }
-
-  /** True when the code changed since it was last seen; records the new code */
-  shouldRun(path: string, text: string): boolean {
-    const signature = codeSignature(text);
-    const previous = this.seen.get(path);
-    this.seen.set(path, signature);
-    return previous !== undefined && previous !== signature && signature !== "";
-  }
-
-  rename(from: string, to: string): void {
-    const signature = this.seen.get(from);
-    this.seen.delete(from);
-    if (signature !== undefined) this.seen.set(to, signature);
   }
 }

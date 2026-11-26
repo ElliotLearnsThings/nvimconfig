@@ -14,8 +14,8 @@ Obsidian plugin ──GET /run──▶ server (FastAPI, Termux, 127.0.0.1:7321)
 the plugin writes the plots into the vault, then the new text into the note
 ```
 
-- **Auto-run:** when Obsidian saves a note whose code changed, its blocks run.
-  Prose edits, and the outputs a run inserts, do not trigger a run.
+- **Runs only when asked:** code runs from a block's button or a command,
+  never while typing or on save.
 - **Run to here:** each block gets a button. It runs every block up to and
   including that one (python and julia each count their own blocks).
 - **Outputs:** in live preview and reading view, a block's plots and printed text
@@ -33,8 +33,8 @@ the plugin writes the plots into the vault, then the new text into the note
   blocks that are gone are deleted.
 - **Notices:** a failing block, an unreachable server or a wrong secret also shows
   as an Obsidian notice.
-- **Commands:** run all code blocks, run up to the block at the cursor, toggle
-  auto-run. They can go on the mobile toolbar.
+- **Commands:** run all code blocks, run up to the block at the cursor. They can
+  go on the mobile toolbar.
 
 ## Termux setup
 
@@ -142,5 +142,5 @@ cd obsidian-notebook/plugin && npm install && npm test && npm run typecheck
   Neovim's data directory pointed at a temp dir so the real caches are untouched.
   They need nvim and uv; the julia ones need julia.
 - **Plugin tests:** they cover block finding, run to here, plot links, the line
-  diff the editor applies, the run queue and auto-run. `test/e2e.test.ts` starts
+  diff the editor applies, the run queue and reveal on run. `test/e2e.test.ts` starts
   the real server and runs notes through the plugin's `runNote`.

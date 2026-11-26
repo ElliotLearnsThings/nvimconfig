@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  AutoRun,
   type HttpResponse,
   type RunDeps,
   Reveals,
   RunQueue,
   applyChanges,
-  codeSignature,
   diffText,
   findCodeBlocks,
   formatMessage,
@@ -232,22 +230,6 @@ describe("covers", () => {
   });
 });
 
-describe("codeSignature", () => {
-  it("ignores prose and outputs", () => {
-    const withOutput = NOTE.replace("1\n```\n<!-- /notebook-stdout -->", "999\n```\n<!-- /notebook-stdout -->");
-    assert.equal(codeSignature(withOutput), codeSignature(NOTE));
-    assert.equal(codeSignature(NOTE.replace("# Note", "# Renamed")), codeSignature(NOTE));
-  });
-
-  it("changes with the code", () => {
-    assert.notEqual(codeSignature(NOTE.replace("x = 1", "x = 2")), codeSignature(NOTE));
-  });
-
-  it("is empty without runnable blocks", () => {
-    assert.equal(codeSignature("# just prose\n```js\nx\n```\n"), "");
-  });
-});
-
 describe("plots", () => {
   it("joins vault paths", () => {
     assert.equal(joinVault("/_notebook/", "session-abc"), "_notebook/session-abc");
@@ -420,7 +402,6 @@ function fakes(response: HttpResponse | Error, opts: { editDuringRun?: boolean; 
       },
     },
     notify: (message, timeout) => void notices.push({ message, timeout }),
-    started: (snapshot) => void log.push(`started ${snapshot.length}`),
   };
   return { deps, log, notices, files, text: () => text, request: () => request };
 }
@@ -432,7 +413,6 @@ describe("runNote", () => {
     assert.equal(f.text(), AFTER);
     assert.deepEqual(f.log, [
       "save",
-      `started ${BEFORE.length}`,
       "http",
       `write ${FOLDER}/py-aaaaaaaaaaaa-1.png`,
       "apply",
@@ -628,28 +608,5 @@ describe("Reveals", () => {
     reveals.add("a.md", "early", 3);
     assert.deepEqual(reveals.take("a.md", 10), ["early"]);
     assert.deepEqual(reveals.take("a.md", undefined), ["late"]);
-  });
-});
-
-describe("AutoRun", () => {
-  it("runs only when the code changed since the note was opened or run", () => {
-    const auto = new AutoRun();
-    assert.equal(auto.shouldRun("a.md", NOTE), false, "never seen: just remember");
-    assert.equal(auto.shouldRun("a.md", NOTE.replace("# Note", "# Prose edit")), false);
-    assert.equal(auto.shouldRun("a.md", NOTE.replace("x = 1", "x = 2")), true);
-    assert.equal(auto.shouldRun("a.md", NOTE.replace("x = 1", "x = 2")), false, "already run");
-  });
-
-  it("does not run a note whose last block was deleted", () => {
-    const auto = new AutoRun();
-    auto.remember("a.md", "```python\nx\n```\n");
-    assert.equal(auto.shouldRun("a.md", "no code left\n"), false);
-  });
-
-  it("follows renames", () => {
-    const auto = new AutoRun();
-    auto.remember("a.md", NOTE);
-    auto.rename("a.md", "b.md");
-    assert.equal(auto.shouldRun("b.md", NOTE.replace("x = 1", "x = 3")), true);
   });
 });
