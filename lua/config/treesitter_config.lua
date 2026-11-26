@@ -1,9 +1,26 @@
--- nvim-treesitter `main` branch: the old `configs` module is gone and
--- highlighting is started by Neovim's own ftplugins, so only the parser
--- list remains. Neovim bundles markdown/markdown_inline/lua/c/vim/query.
+-- nvim-treesitter `main` branch: the old `configs` module is gone, so it only
+-- installs parsers. Neovim bundles markdown/markdown_inline/lua/c/vim/query.
 require('nvim-treesitter').install({
   "yaml", "markdown", "markdown_inline", "python", "lua", "json", "bash",
   "html", "css", "javascript", "typescript", "go", "rust", "latex", "julia",
+  "java",
+})
+
+-- Neovim's ftplugins start treesitter only for help/lua/markdown/query; every
+-- other filetype stays on the regex `syntax/*.vim` files unless started here.
+-- Start it for any filetype whose parser is installed. pcall because an error
+-- in a FileType autocmd aborts the :edit that triggered it.
+vim.api.nvim_create_autocmd('FileType', {
+  group = vim.api.nvim_create_augroup('treesitter_start', { clear = true }),
+  callback = function(args)
+    if vim.treesitter.highlighter.active[args.buf] then return end
+    local lang = vim.treesitter.language.get_lang(args.match)
+    if not lang or not vim.treesitter.language.add(lang) then return end
+    local ok, err = pcall(vim.treesitter.start, args.buf, lang)
+    if not ok then
+      vim.notify(('treesitter: %s: %s'):format(lang, err), vim.log.levels.WARN)
+    end
+  end,
 })
 
 -- Neovim 0.12 bug: add_injection() refuses empty range sets (they mean "the
