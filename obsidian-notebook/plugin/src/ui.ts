@@ -1,6 +1,6 @@
 // The "Run to here" bar, shared by live preview (editor.ts) and reading view (main.ts)
 import { setIcon } from "obsidian";
-import { statusKind } from "./core";
+import { type Lang, statusKind } from "./core";
 
 export interface BarState {
   /** Last status the notebook wrote under the block */
@@ -13,6 +13,13 @@ export interface BarState {
 }
 
 const SVG = "http://www.w3.org/2000/svg";
+
+const LANG_LABEL: Record<Lang, string> = { python: "Python", julia: "Julia" };
+
+/** What the button of a block in `lang` does, for screen readers and tooltips */
+export function runLabel(lang: Lang): string {
+  return `Run every ${LANG_LABEL[lang]} block up to and including this one`;
+}
 
 // Tailwind's spinner: a faint ring with a quarter arc, turned by animate-spin
 function spinner(): SVGSVGElement {

@@ -7,7 +7,7 @@ import { type EditorState, type Extension, type Range, StateEffect, StateField }
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
 import { editorInfoField, editorLivePreviewField } from "obsidian";
 import { type Lang, type Until, covers, findCodeBlocks, outputCells } from "./core";
-import { type OutputView, flashFor, renderOutput, renderRunBar } from "./ui";
+import { type OutputView, flashFor, renderOutput, renderRunBar, runLabel } from "./ui";
 
 export interface Host {
   /** Editors showing a note, so a change in run state can redraw them */
@@ -24,8 +24,6 @@ export interface Host {
 
 /** Redraw without a document change (run started or ended, settings changed) */
 export const refreshEffect = StateEffect.define<null>();
-
-const LANG_LABEL: Record<Lang, string> = { python: "Python", julia: "Julia" };
 
 const markerLine = Decoration.line({ class: "notebook-marker" });
 
@@ -70,7 +68,7 @@ class BarWidget extends WidgetType {
       status: this.status,
       running: this.running,
       flash: this.flash,
-      label: `Run every ${LANG_LABEL[this.lang]} block up to and including this one`,
+      label: runLabel(this.lang),
     };
     return renderRunBar(state, () => {
       // Read at click time: the field may not know the file when the bar is built

@@ -38,7 +38,7 @@ import {
   untilLineForCursor,
 } from "./core";
 import { type Host, notebookExtension, refreshEffect } from "./editor";
-import { flashFor, renderOutput, renderRunBar } from "./ui";
+import { flashFor, renderOutput, renderRunBar, runLabel } from "./ui";
 
 function isNote(file: unknown): file is TFile {
   return file instanceof TFile && file.extension === "md";
@@ -222,7 +222,7 @@ export default class NotebookPlugin extends Plugin implements Host {
     inSection.forEach((block, k) => {
       const pre = pres[k];
       if (!pre) return;
-      const label = `Run every ${block.lang === "python" ? "Python" : "Julia"} block up to and including this one`;
+      const label = runLabel(block.lang);
       const draw = (status: string | null, running: boolean, flash: "ok" | "failed" | null): HTMLElement =>
         renderRunBar({ status, running, flash, label }, async () => {
           const pending = draw(status, true, null);

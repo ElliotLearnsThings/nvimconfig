@@ -417,6 +417,10 @@ var import_obsidian2 = require("obsidian");
 // src/ui.ts
 var import_obsidian = require("obsidian");
 var SVG = "http://www.w3.org/2000/svg";
+var LANG_LABEL = { python: "Python", julia: "Julia" };
+function runLabel(lang) {
+  return `Run every ${LANG_LABEL[lang]} block up to and including this one`;
+}
 function spinner() {
   const svg = document.createElementNS(SVG, "svg");
   svg.setAttribute("class", "notebook-spinner");
@@ -489,7 +493,6 @@ function renderRunBar(state, onClick) {
 
 // src/editor.ts
 var refreshEffect = import_state.StateEffect.define();
-var LANG_LABEL = { python: "Python", julia: "Julia" };
 var markerLine = import_view.Decoration.line({ class: "notebook-marker" });
 function notePath(state) {
   return state.field(import_obsidian2.editorInfoField, false)?.file?.path ?? null;
@@ -515,7 +518,7 @@ var BarWidget = class extends import_view.WidgetType {
       status: this.status,
       running: this.running,
       flash: this.flash,
-      label: `Run every ${LANG_LABEL[this.lang]} block up to and including this one`
+      label: runLabel(this.lang)
     };
     return renderRunBar(state, () => {
       const path = notePath(view.state);
@@ -753,7 +756,7 @@ var NotebookPlugin = class extends import_obsidian3.Plugin {
     inSection.forEach((block, k) => {
       const pre = pres[k];
       if (!pre) return;
-      const label = `Run every ${block.lang === "python" ? "Python" : "Julia"} block up to and including this one`;
+      const label = runLabel(block.lang);
       const draw = (status2, running, flash2) => renderRunBar({ status: status2, running, flash: flash2, label }, async () => {
         const pending = draw(status2, true, null);
         bar.replaceWith(pending);
