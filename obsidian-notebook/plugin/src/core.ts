@@ -12,6 +12,8 @@ export interface Settings {
   autoRun: boolean;
   autoRunDelayMs: number;
   showButtons: boolean;
+  /** A block's Run to here shows its output again when the run is done */
+  revealOnRun: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -21,6 +23,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoRun: true,
   autoRunDelayMs: 500,
   showButtons: true,
+  revealOnRun: true,
 };
 
 /** Never auto-run sooner than this after a save (see AutoRun) */
@@ -128,18 +131,22 @@ export function untilLineForCursor(text: string, line: number): number | null {
 //   <!-- notebook-status: ... -->
 //   <!-- notebook-output -->   ![](plot.png) ...   <!-- /notebook-output -->
 //   <!-- notebook-stdout -->   ![answer]   ```text ... ```   <!-- /notebook-stdout -->
+// and, from the notebook server, under a block that failed:
+//   <!-- notebook-error -->    ```text ... ```   <!-- /notebook-error -->
 export const IMAGE_OPEN = "<!-- notebook-output -->";
 export const IMAGE_CLOSE = "<!-- /notebook-output -->";
 export const OUT_OPEN = "<!-- notebook-stdout -->";
 export const OUT_CLOSE = "<!-- /notebook-stdout -->";
+export const ERROR_OPEN = "<!-- notebook-error -->";
+export const ERROR_CLOSE = "<!-- /notebook-error -->";
 const ANSWER = "![answer]";
 const TEXT_FENCE = /^(`{3,})text$/;
 
 /**
- * marker: the notebook's comments and ![answer]; fence: the fences around the
- * printed output; image: plot links; text: printed output
+ * marker: the notebook's comments and ![answer]; fence: the fences around printed
+ * output and errors; image: plot links; text: printed output; error: an error
  */
-export type OutputKind = "marker" | "fence" | "image" | "text";
+export type OutputKind = "marker" | "fence" | "image" | "text" | "error";
 
 /** Everything the notebook wrote under one block */
 export interface OutputCell {
@@ -153,10 +160,34 @@ export interface OutputCell {
   images: string[];
   /** Printed output, null when the block printed nothing */
   text: string | null;
+  /** The error and its stack, when the block failed */
+  error: string | null;
   /** Kind of every line in [from, to] */
   kinds: Map<number, OutputKind>;
-  /** Line the output starts on (first plot, else the printed output), null if there is none */
-  head: number | null;
+}
+
+/**
+ * Mark the fenced text between open and close (exclusive) as `kind`, the fences
+ * themselves as fence, and return the text (null when empty)
+ */
+function fencedText(lines: string[], kinds: Map<number, OutputKind>, first: number, close: number, kind: OutputKind): string | null {
+  let body = [first, close];
+  const fence = TEXT_FENCE.exec(lines[first] ?? "");
+  if (fence && close - 1 > first && lines[close - 1] === fence[1]) {
+    kinds.set(first, "fence");
+    kinds.set(close - 1, "fence");
+    body = [first + 1, close - 1];
+  }
+  for (let t = body[0]; t < body[1]; t++) kinds.set(t, kind);
+  return body[1] > body[0] ? lines.slice(body[0], body[1]).join("\n") : null;
+}
+
+/** The line to show for a collapsed error: the exception, not the stack */
+export function errorSummary(error: string): string {
+  const lines = error.split("\n").map((l) => l.trim()).filter((l) => l !== "");
+  if (lines.length === 0) return "Error";
+  // Python ends with the exception; julia starts with it
+  return lines[0].startsWith("Traceback (most recent call last)") ? lines[lines.length - 1] : lines[0];
 }
 
 const IMAGE_LINK = /^!\[[^\]]*\]\((.+)\)$/;
@@ -169,7 +200,7 @@ export function outputCells(lines: string[], blocks: CodeBlock[]): OutputCell[] 
     const kinds = new Map<number, OutputKind>();
     const images: string[] = [];
     let text: string | null = null;
-    let head: number | null = null;
+    let error: string | null = null;
     let status: string | null = null;
     let k = from;
     const m = STATUS.exec(lines[k] ?? "");
@@ -185,7 +216,6 @@ export function outputCells(lines: string[], blocks: CodeBlock[]): OutputCell[] 
           kinds.set(j, "image");
           const link = IMAGE_LINK.exec(lines[j]);
           if (link) images.push(link[1]);
-          head ??= j;
         }
         kinds.set(close, "marker");
         k = close + 1;
@@ -197,21 +227,21 @@ export function outputCells(lines: string[], blocks: CodeBlock[]): OutputCell[] 
         kinds.set(k, "marker");
         let j = k + 1;
         if (lines[j] === ANSWER) kinds.set(j++, "marker");
-        let body = [j, close];
-        const fence = TEXT_FENCE.exec(lines[j] ?? "");
-        if (fence && close - 1 > j && lines[close - 1] === fence[1]) {
-          kinds.set(j, "fence");
-          kinds.set(close - 1, "fence");
-          body = [j + 1, close - 1];
-        }
-        for (let t = body[0]; t < body[1]; t++) kinds.set(t, "text");
-        if (body[1] > body[0]) text = lines.slice(body[0], body[1]).join("\n");
-        head ??= j;
+        text = fencedText(lines, kinds, j, close, "text");
         kinds.set(close, "marker");
         k = close + 1;
       }
     }
-    if (k > from) cells.push({ endLine: block.endLine, status, from, to: k - 1, images, text, kinds, head });
+    if (lines[k] === ERROR_OPEN) {
+      const close = lines.indexOf(ERROR_CLOSE, k + 1);
+      if (close !== -1) {
+        kinds.set(k, "marker");
+        error = fencedText(lines, kinds, k + 1, close, "error");
+        kinds.set(close, "marker");
+        k = close + 1;
+      }
+    }
+    if (k > from) cells.push({ endLine: block.endLine, status, from, to: k - 1, images, text, error, kinds });
   }
   return cells;
 }
@@ -621,6 +651,31 @@ export class RunQueue {
       this.active.delete(path);
       this.changed();
     }
+  }
+}
+
+/**
+ * Blocks to show the output of once a run covers them: the block whose button
+ * started the run, not every block the run passed through
+ */
+export class Reveals {
+  private readonly pending = new Map<string, { key: string; endLine: number }[]>();
+
+  add(path: string, key: string, endLine: number): void {
+    const list = this.pending.get(path) ?? [];
+    if (!list.some((r) => r.key === key)) list.push({ key, endLine });
+    this.pending.set(path, list);
+  }
+
+  /** Keys of the blocks a finished run of `path` up to `until` covered; forgets them */
+  take(path: string, until: Until): string[] {
+    const list = this.pending.get(path);
+    if (!list) return [];
+    const done = list.filter((r) => covers(until, r.endLine));
+    const rest = list.filter((r) => !covers(until, r.endLine));
+    if (rest.length > 0) this.pending.set(path, rest);
+    else this.pending.delete(path);
+    return done.map((r) => r.key);
   }
 }
 

@@ -243,6 +243,15 @@ def _nb_main():
             open(cur + ".exit", "w").close()
             return
         raise
+    except BaseException:
+        # Report from the block's first frame on: the frames above it are this runner's
+        import traceback
+        etype, value, tb = sys.exc_info()
+        while tb is not None and tb.tb_frame.f_code.co_filename != path:
+            tb = tb.tb_next
+        text = "".join(traceback.format_exception(etype, value, tb))
+        sys.stderr.write(text.replace('File "%s", line ' % path, "block line "))
+        sys.exit(1)
 
     good, mods = {}, {}
     for k, v in list(g.items()):

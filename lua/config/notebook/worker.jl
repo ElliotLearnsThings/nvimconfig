@@ -112,6 +112,8 @@ function run_block(dir, hash)
     cut = findfirst(f -> f.func === :include_string, frames)
     cut === nothing || resize!(frames, cut - 1)
     text = Base.invokelatest(() -> sprint(io -> showerror(io, err, frames)))
+    # The block file's path means nothing to the reader
+    text = replace(text, file => "block")
     write(base * ".err", text)
     reply("fail", "line $line: " * first_line(text))
 end

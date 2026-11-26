@@ -19,13 +19,20 @@ the plugin writes the plots into the vault, then the new text into the note
 - **Run to here:** each block gets a button. It runs every block up to and
   including that one (python and julia each count their own blocks).
 - **Outputs:** in live preview and reading view, a block's plots and printed text
-  show as one green-tinted box under it. The notebook's comment markers stay in the
-  file (so Neovim keeps working) and only show in source mode.
+  show as one green-tinted box under it. The **Output** button on the left of the
+  bar hides or shows it. With "Show output after a run" on (the default), a
+  block's own Run to here shows its output again when the run is done. The
+  notebook's comment markers stay in the file (so Neovim keeps working) and only
+  show in source mode.
+- **Errors:** a block that fails gets an error block in the note, holding the
+  exception and the stack from the block's own frames down (python and julia).
+  It shows as a red-tinted box: collapsed to the exception, open for the stack.
+  The next run of that block replaces or removes it.
 - **Plots:** copied into `_notebook/session-<hash>/` in the vault (setting
   "Plot folder"), because Obsidian cannot read Termux's data directory. Plots of
   blocks that are gone are deleted.
-- **Errors:** a failing block, an unreachable server or a wrong secret shows as an
-  Obsidian notice.
+- **Notices:** a failing block, an unreachable server or a wrong secret also shows
+  as an Obsidian notice.
 - **Commands:** run all code blocks, run up to the block at the cursor, toggle
   auto-run. They can go on the mobile toolbar.
 
@@ -77,6 +84,35 @@ python -m notebook_server            # or: uv run python -m notebook_server
 curl -s -H "X-Notebook-Secret: $NOTEBOOK_SECRET" http://127.0.0.1:7321/health
 # {"ok":true,"secret_ok":true}
 ```
+
+### Starting the server automatically
+
+Obsidian cannot start it: on Android a plugin runs inside Obsidian's WebView,
+which cannot start processes, and Termux only takes commands
+(`RUN_COMMAND`) from apps that hold its permission, which Obsidian does not.
+Start it with the phone instead, through
+[Termux:Boot](https://wiki.termux.com/wiki/Termux:Boot) (install it, open it
+once):
+
+```sh
+mkdir -p ~/.termux/boot
+cat > ~/.termux/boot/notebook-server <<'SH'
+#!/data/data/com.termux/files/usr/bin/sh
+termux-wake-lock
+cd ~/.config/nvim/obsidian-notebook/server
+NOTEBOOK_SECRET='pick-a-secret' NOTEBOOK_VAULT=~/storage/shared/Documents/Notes \
+  python -m notebook_server >> ~/notebook-server.log 2>&1
+SH
+chmod +x ~/.termux/boot/notebook-server
+```
+
+> **Android may kill the server in the background.** Android 12+ stops "phantom"
+> child processes of background apps. On Android 14+ turn on **Developer options
+> → Disable child process restrictions**; on Android 12–13 run
+> `adb shell settings put global settings_enable_monitor_phantom_procs false`
+> (or `adb shell device_config put activity_manager max_phantom_processes 2147483647`).
+> Also exempt Termux from battery optimization. Without this, runs fail with
+> "server not reachable" after the phone has been idle.
 
 ## Plugin
 

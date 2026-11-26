@@ -4,6 +4,7 @@ import {
   AutoRun,
   type HttpResponse,
   type RunDeps,
+  Reveals,
   RunQueue,
   applyChanges,
   codeSignature,
@@ -12,6 +13,7 @@ import {
   formatMessage,
   joinVault,
   covers,
+  errorSummary,
   outputCells,
   linkTarget,
   parseRunResponse,
@@ -152,7 +154,7 @@ describe("outputCells", () => {
     assert.deepEqual([first.from, first.to], [3, 13]);
     assert.deepEqual(first.images, [PLOT]);
     assert.equal(first.text, "1\ntwo");
-    assert.equal(first.head, 5);
+    assert.equal(first.error, null);
     assert.deepEqual(
       [...first.kinds].sort((a, b) => a[0] - b[0]),
       [
@@ -169,20 +171,56 @@ describe("outputCells", () => {
         [13, "marker"],
       ],
     );
-    assert.deepEqual([second.from, second.to, second.status, second.head, second.text], [18, 18, "failed: boom", null, null]);
+    assert.deepEqual([second.from, second.to, second.status, second.text, second.error], [18, 18, "failed: boom", null, null]);
   });
 
   it("starts with the printed output when there is no plot", () => {
     const only = ["```py", "print(1)", "```", "<!-- notebook-stdout -->", "![answer]", "````text", "has ``` inside", "````", "<!-- /notebook-stdout -->"];
     const [cell] = outputCells(only, findCodeBlocks(only.join("\n")));
-    assert.equal(cell.head, 5);
     assert.equal(cell.text, "has ``` inside");
     assert.equal(cell.status, null);
+  });
+
+  it("reads the error block written under a failed block", () => {
+    const failed = [
+      "```python", //                                   0
+      "1 / 0", //                                       1
+      "```", //                                         2
+      "<!-- notebook-status: failed: ZeroDivisionError: division by zero -->", // 3
+      "<!-- notebook-error -->", //                     4
+      "```text", //                                     5
+      "Traceback (most recent call last):", //          6
+      "  block line 1, in <module>", //                 7
+      "ZeroDivisionError: division by zero", //         8
+      "```", //                                         9
+      "<!-- /notebook-error -->", //                    10
+      "after", //                                       11
+    ];
+    const [cell] = outputCells(failed, findCodeBlocks(failed.join("\n")));
+    assert.deepEqual([cell.from, cell.to], [3, 10]);
+    assert.equal(cell.error, failed.slice(6, 9).join("\n"));
+    assert.equal(cell.text, null);
+    assert.deepEqual(
+      [4, 5, 6, 9, 10].map((l) => cell.kinds.get(l)),
+      ["marker", "fence", "error", "fence", "marker"],
+    );
   });
 
   it("ignores an unclosed output block", () => {
     const broken = ["```py", "x", "```", "<!-- notebook-output -->", "![](a.png)"];
     assert.deepEqual(outputCells(broken, findCodeBlocks(broken.join("\n"))), []);
+  });
+});
+
+describe("errorSummary", () => {
+  it("is the exception of a python traceback", () => {
+    assert.equal(errorSummary("Traceback (most recent call last):\n  block line 1, in <module>\nValueError: boom\n"), "ValueError: boom");
+  });
+  it("is the first line of a julia error", () => {
+    assert.equal(errorSummary("DomainError with -1.0:\nsqrt was called...\nStacktrace:\n [1] top-level scope"), "DomainError with -1.0:");
+  });
+  it("falls back for an empty error", () => {
+    assert.equal(errorSummary("\n  \n"), "Error");
   });
 });
 
@@ -570,6 +608,26 @@ describe("RunQueue", () => {
     }
     assert.equal(n, 2);
     assert.ok(!queue.isRunning("a.md"));
+  });
+});
+
+describe("Reveals", () => {
+  it("reveals the block whose run is done, once", () => {
+    const reveals = new Reveals();
+    reveals.add("a.md", "block-2", 9);
+    assert.deepEqual(reveals.take("b.md", undefined), []);
+    assert.deepEqual(reveals.take("a.md", 5), [], "a shorter run does not cover it");
+    assert.deepEqual(reveals.take("a.md", 9), ["block-2"]);
+    assert.deepEqual(reveals.take("a.md", undefined), [], "already revealed");
+  });
+
+  it("keeps blocks a run did not reach for a later run", () => {
+    const reveals = new Reveals();
+    reveals.add("a.md", "early", 3);
+    reveals.add("a.md", "late", 20);
+    reveals.add("a.md", "early", 3);
+    assert.deepEqual(reveals.take("a.md", 10), ["early"]);
+    assert.deepEqual(reveals.take("a.md", undefined), ["late"]);
   });
 });
 

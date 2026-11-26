@@ -33,7 +33,8 @@ var DEFAULT_SETTINGS = {
   assetsFolder: "_notebook",
   autoRun: true,
   autoRunDelayMs: 500,
-  showButtons: true
+  showButtons: true,
+  revealOnRun: true
 };
 var MIN_AUTO_RUN_DELAY_MS = 200;
 var ERROR_MS = 1e4;
@@ -105,8 +106,26 @@ var IMAGE_OPEN = "<!-- notebook-output -->";
 var IMAGE_CLOSE = "<!-- /notebook-output -->";
 var OUT_OPEN = "<!-- notebook-stdout -->";
 var OUT_CLOSE = "<!-- /notebook-stdout -->";
+var ERROR_OPEN = "<!-- notebook-error -->";
+var ERROR_CLOSE = "<!-- /notebook-error -->";
 var ANSWER = "![answer]";
 var TEXT_FENCE = /^(`{3,})text$/;
+function fencedText(lines, kinds, first, close, kind) {
+  let body = [first, close];
+  const fence = TEXT_FENCE.exec(lines[first] ?? "");
+  if (fence && close - 1 > first && lines[close - 1] === fence[1]) {
+    kinds.set(first, "fence");
+    kinds.set(close - 1, "fence");
+    body = [first + 1, close - 1];
+  }
+  for (let t = body[0]; t < body[1]; t++) kinds.set(t, kind);
+  return body[1] > body[0] ? lines.slice(body[0], body[1]).join("\n") : null;
+}
+function errorSummary(error) {
+  const lines = error.split("\n").map((l) => l.trim()).filter((l) => l !== "");
+  if (lines.length === 0) return "Error";
+  return lines[0].startsWith("Traceback (most recent call last)") ? lines[lines.length - 1] : lines[0];
+}
 var IMAGE_LINK = /^!\[[^\]]*\]\((.+)\)$/;
 function outputCells(lines, blocks) {
   const cells = [];
@@ -115,7 +134,7 @@ function outputCells(lines, blocks) {
     const kinds = /* @__PURE__ */ new Map();
     const images = [];
     let text = null;
-    let head = null;
+    let error = null;
     let status = null;
     let k = from;
     const m = STATUS.exec(lines[k] ?? "");
@@ -131,7 +150,6 @@ function outputCells(lines, blocks) {
           kinds.set(j, "image");
           const link = IMAGE_LINK.exec(lines[j]);
           if (link) images.push(link[1]);
-          head ?? (head = j);
         }
         kinds.set(close, "marker");
         k = close + 1;
@@ -143,21 +161,21 @@ function outputCells(lines, blocks) {
         kinds.set(k, "marker");
         let j = k + 1;
         if (lines[j] === ANSWER) kinds.set(j++, "marker");
-        let body = [j, close];
-        const fence = TEXT_FENCE.exec(lines[j] ?? "");
-        if (fence && close - 1 > j && lines[close - 1] === fence[1]) {
-          kinds.set(j, "fence");
-          kinds.set(close - 1, "fence");
-          body = [j + 1, close - 1];
-        }
-        for (let t = body[0]; t < body[1]; t++) kinds.set(t, "text");
-        if (body[1] > body[0]) text = lines.slice(body[0], body[1]).join("\n");
-        head ?? (head = j);
+        text = fencedText(lines, kinds, j, close, "text");
         kinds.set(close, "marker");
         k = close + 1;
       }
     }
-    if (k > from) cells.push({ endLine: block.endLine, status, from, to: k - 1, images, text, kinds, head });
+    if (lines[k] === ERROR_OPEN) {
+      const close = lines.indexOf(ERROR_CLOSE, k + 1);
+      if (close !== -1) {
+        kinds.set(k, "marker");
+        error = fencedText(lines, kinds, k + 1, close, "error");
+        kinds.set(close, "marker");
+        k = close + 1;
+      }
+    }
+    if (k > from) cells.push({ endLine: block.endLine, status, from, to: k - 1, images, text, error, kinds });
   }
   return cells;
 }
@@ -388,6 +406,26 @@ var RunQueue = class {
     }
   }
 };
+var Reveals = class {
+  constructor() {
+    this.pending = /* @__PURE__ */ new Map();
+  }
+  add(path, key, endLine) {
+    const list = this.pending.get(path) ?? [];
+    if (!list.some((r) => r.key === key)) list.push({ key, endLine });
+    this.pending.set(path, list);
+  }
+  /** Keys of the blocks a finished run of `path` up to `until` covered; forgets them */
+  take(path, until) {
+    const list = this.pending.get(path);
+    if (!list) return [];
+    const done = list.filter((r) => covers(until, r.endLine));
+    const rest = list.filter((r) => !covers(until, r.endLine));
+    if (rest.length > 0) this.pending.set(path, rest);
+    else this.pending.delete(path);
+    return done.map((r) => r.key);
+  }
+};
 var AutoRun = class {
   constructor() {
     this.seen = /* @__PURE__ */ new Map();
@@ -444,7 +482,8 @@ function flashFor(status) {
 }
 function renderOutput(view, onImageLoad) {
   const box = createDiv({ cls: "notebook-output" });
-  box.createSpan({ cls: "notebook-output-flair", text: "Output" });
+  if (view.error !== null) box.addClass("is-error");
+  box.createSpan({ cls: "notebook-output-flair", text: view.error !== null ? "Error" : "Output" });
   if (view.images.length > 0) {
     const plots = box.createDiv({ cls: "notebook-output-plots" });
     for (const src of view.images) {
@@ -459,18 +498,49 @@ function renderOutput(view, onImageLoad) {
   if (view.text !== null) {
     box.createEl("pre", { cls: "notebook-output-text" }).createEl("code", { text: view.text });
   }
+  if (view.error !== null) {
+    const details = box.createEl("details", { cls: "notebook-output-error" });
+    details.createEl("summary", { text: errorSummary(view.error) });
+    details.createEl("pre", { cls: "notebook-output-trace" }).createEl("code", { text: view.error });
+  }
   return box;
 }
-function renderRunBar(state, onClick) {
+function setToggle(toggle, hidden) {
+  toggle.empty();
+  (0, import_obsidian.setIcon)(toggle.createSpan({ cls: "notebook-run-icon" }), hidden ? "chevron-right" : "chevron-down");
+  toggle.createSpan({ text: "Output" });
+  toggle.setAttribute("aria-expanded", String(!hidden));
+  toggle.setAttribute("aria-label", hidden ? "Show output" : "Hide output");
+}
+function renderBar(state, box, onRun, onToggle) {
   const bar = createDiv({ cls: "notebook-run-bar" });
+  const isHidden = () => box !== null && box.hidden === true;
+  bar.dataset.output = box === null ? "none" : isHidden() ? "hidden" : "shown";
+  if (state.running) bar.dataset.running = "true";
+  const toggle = bar.createEl("button", { cls: "notebook-output-toggle", attr: { type: "button" } });
+  if (box === null) {
+    toggle.disabled = true;
+    toggle.tabIndex = -1;
+    toggle.setAttribute("aria-hidden", "true");
+  }
+  setToggle(toggle, isHidden());
+  toggle.addEventListener("click", (event) => {
+    event.preventDefault();
+    if (!box) return;
+    box.hidden = !isHidden();
+    bar.dataset.output = isHidden() ? "hidden" : "shown";
+    setToggle(toggle, isHidden());
+    onToggle(isHidden());
+  });
+  const group = bar.createDiv({ cls: "notebook-run-group" });
   if (state.status) {
-    bar.createSpan({
+    group.createSpan({
       cls: "notebook-run-status",
       text: state.status,
       attr: { "data-state": statusKind(state.status), title: state.status }
     });
   }
-  const button = bar.createEl("button", {
+  const button = group.createEl("button", {
     cls: "notebook-run-button",
     attr: { type: "button", "aria-label": state.label }
   });
@@ -486,9 +556,20 @@ function renderRunBar(state, onClick) {
   }
   button.addEventListener("click", (event) => {
     event.preventDefault();
-    onClick();
+    onRun();
   });
   return bar;
+}
+function renderCell(state, onImageLoad) {
+  const cell = createDiv({ cls: "notebook-cell" });
+  let box = null;
+  if (state.output) {
+    box = renderOutput(state.output, onImageLoad);
+    box.hidden = state.hidden;
+  }
+  if (state.bar) cell.appendChild(renderBar(state.bar, box, state.onRun, state.onToggle));
+  if (box) cell.appendChild(box);
+  return cell;
 }
 
 // src/editor.ts
@@ -500,47 +581,51 @@ function notePath(state) {
 function isLive(state) {
   return state.field(import_obsidian2.editorLivePreviewField, false) === true;
 }
-var BarWidget = class extends import_view.WidgetType {
-  constructor(host, endLine, lang, status, running, flash) {
+function hiddenKey(path, block) {
+  return `${path}\0${block.lang}\0${block.code}`;
+}
+var CellWidget = class extends import_view.WidgetType {
+  constructor(host, endLine, key, bar, output) {
     super();
     this.host = host;
     this.endLine = endLine;
-    this.lang = lang;
-    this.status = status;
-    this.running = running;
-    this.flash = flash;
-  }
-  eq(other) {
-    return other.endLine === this.endLine && other.lang === this.lang && other.status === this.status && other.running === this.running && other.flash === this.flash;
-  }
-  toDOM(view) {
-    const state = {
-      status: this.status,
-      running: this.running,
-      flash: this.flash,
-      label: runLabel(this.lang)
-    };
-    return renderRunBar(state, () => {
-      const path = notePath(view.state);
-      if (path) void this.host.runTo(path, this.endLine);
-    });
-  }
-};
-var OutputWidget = class extends import_view.WidgetType {
-  constructor(output) {
-    super();
+    this.key = key;
+    this.bar = bar;
     this.output = output;
-    this.key = JSON.stringify(output);
+    this.hidden = key !== null && host.isHidden(key);
+    this.signature = JSON.stringify({ endLine, key, bar, output, hidden: this.hidden });
   }
   eq(other) {
-    return other.key === this.key;
+    return other.signature === this.signature;
   }
   toDOM(view) {
-    const cell = createDiv({ cls: "notebook-output-cell" });
-    cell.appendChild(renderOutput(this.output, () => view.requestMeasure()));
-    return cell;
+    return renderCell(
+      {
+        bar: this.bar,
+        output: this.output,
+        hidden: this.hidden,
+        onRun: () => {
+          const path = notePath(view.state);
+          if (path) void this.host.runTo(path, this.endLine, this.key ?? void 0);
+        },
+        onToggle: (hidden) => {
+          if (this.key !== null) this.host.setHidden(this.key, hidden);
+          view.requestMeasure();
+        }
+      },
+      // A plot changes the height once it loads, after the editor measured the cell
+      () => view.requestMeasure()
+    );
   }
 };
+function outputView(cell, path, host) {
+  if (cell.images.length === 0 && cell.text === null && cell.error === null) return null;
+  return {
+    images: cell.images.map((target) => path === null ? null : host.resolveImage(target, path)),
+    text: cell.text,
+    error: cell.error
+  };
+}
 function build(state, host) {
   const doc = state.doc;
   const path = notePath(state);
@@ -556,30 +641,30 @@ function build(state, host) {
     if (block.endLine >= doc.lines) continue;
     const cell = cells.get(block.endLine);
     const status = cell?.status ?? null;
+    const key = path === null ? null : hiddenKey(path, block);
+    let bar = null;
     if (host.buttonsEnabled()) {
       const running = run !== null && covers(run.until, block.endLine);
       const flash = !running && done !== null && covers(done.until, block.endLine) ? flashFor(status) : null;
-      const widget = new BarWidget(host, block.endLine, block.lang, status, running, flash);
-      ranges.push(import_view.Decoration.widget({ widget, block: true, side: 1 }).range(doc.line(block.endLine + 1).to));
+      bar = { status, running, flash, label: runLabel(block.lang) };
     }
-    if (!cell) continue;
-    const from = doc.line(cell.from + 1).from;
-    const to = doc.line(cell.to + 1).to;
-    const touched = state.selection.ranges.some((r) => r.from <= to && r.to >= from);
-    if (live && !touched) {
-      if (cell.images.length > 0 || cell.text !== null) {
-        const output = {
-          images: cell.images.map((target) => path === null ? null : host.resolveImage(target, path)),
-          text: cell.text
-        };
-        ranges.push(import_view.Decoration.replace({ block: true, widget: new OutputWidget(output) }).range(from, to));
-      } else {
-        ranges.push(import_view.Decoration.replace({ block: true }).range(from, to));
+    if (cell) {
+      const from = doc.line(cell.from + 1).from;
+      const to = doc.line(cell.to + 1).to;
+      const touched = state.selection.ranges.some((r) => r.from <= to && r.to >= from);
+      if (live && !touched) {
+        const output = outputView(cell, path, host);
+        const decoration = bar || output ? import_view.Decoration.replace({ block: true, widget: new CellWidget(host, block.endLine, key, bar, output) }) : import_view.Decoration.replace({ block: true });
+        ranges.push(decoration.range(from, to));
+        continue;
       }
-    } else {
       for (const [line, kind] of cell.kinds) {
         if (kind === "marker" || kind === "fence") ranges.push(markerLine.range(doc.line(line + 1).from));
       }
+    }
+    if (bar) {
+      const widget = new CellWidget(host, block.endLine, key, bar, null);
+      ranges.push(import_view.Decoration.widget({ widget, block: true, side: 1 }).range(doc.line(block.endLine + 1).to));
     }
   }
   return import_view.Decoration.set(ranges, true);
@@ -588,7 +673,7 @@ function notebookExtension(host) {
   const field = import_state.StateField.define({
     create: (state) => build(state, host),
     update(value, tr) {
-      const rebuild = tr.docChanged || tr.effects.some((e) => e.is(refreshEffect)) || isLive(tr.startState) !== isLive(tr.state) || // the output box opens up as text while the selection is in it
+      const rebuild = tr.docChanged || tr.effects.some((e) => e.is(refreshEffect)) || isLive(tr.startState) !== isLive(tr.state) || // the cell opens up as text while the selection is in it
       tr.selection !== void 0 && isLive(tr.state);
       return rebuild ? build(tr.state, host) : value;
     },
@@ -621,6 +706,10 @@ var NotebookPlugin = class extends import_obsidian3.Plugin {
     this.timers = /* @__PURE__ */ new Map();
     /** When each note's last run ended, and what it covered */
     this.finished = /* @__PURE__ */ new Map();
+    /** Blocks whose output the user hid (see hiddenKey); kept for the session */
+    this.hidden = /* @__PURE__ */ new Set();
+    /** Blocks to show the output of when their run is done */
+    this.reveals = new Reveals();
   }
   async onload() {
     await this.loadSettings();
@@ -689,8 +778,16 @@ var NotebookPlugin = class extends import_obsidian3.Plugin {
     const last = this.finished.get(path);
     return last && Date.now() - last.at < FLASH_MS ? { until: last.until } : null;
   }
-  runTo(path, endLine) {
+  runTo(path, endLine, key) {
+    if (key !== void 0 && this.settings.revealOnRun) this.reveals.add(path, key, endLine);
     return this.queue.run(path, endLine);
+  }
+  isHidden(key) {
+    return this.hidden.has(key);
+  }
+  setHidden(key, hidden) {
+    if (hidden) this.hidden.add(key);
+    else this.hidden.delete(key);
   }
   resolveImage(target, sourcePath) {
     let path = target;
@@ -728,56 +825,57 @@ var NotebookPlugin = class extends import_obsidian3.Plugin {
     }, delay);
     this.timers.set(file.path, timer);
   }
-  // Reading view: the same output box and bars as live preview
+  // Reading view: the same cell as live preview, under each code block
   decorateReading(el, ctx) {
     const info = ctx.getSectionInfo(el);
     if (!info) return;
     const lines = info.text.split("\n");
     const blocks = findCodeBlocks(info.text);
     const cells = outputCells(lines, blocks);
-    const cell = cells.find((c) => c.from <= info.lineStart && info.lineStart <= c.to);
-    if (cell) {
-      if (cell.head !== null && info.lineStart <= cell.head && cell.head <= info.lineEnd) {
-        el.empty();
-        el.appendChild(
-          renderOutput({
-            images: cell.images.map((target) => this.resolveImage(target, ctx.sourcePath)),
-            text: cell.text
-          })
-        );
-      } else {
-        el.addClass("notebook-hidden");
-      }
+    if (cells.some((c) => c.from <= info.lineStart && info.lineStart <= c.to)) {
+      el.addClass("notebook-hidden");
       return;
     }
-    if (!this.settings.showButtons) return;
     const pres = Array.from(el.querySelectorAll("pre"));
     const inSection = blocks.filter((b) => b.startLine >= info.lineStart && b.endLine <= info.lineEnd);
     inSection.forEach((block, k) => {
       const pre = pres[k];
       if (!pre) return;
+      const cell = cells.find((c) => c.endLine === block.endLine);
+      const output = cell && (cell.images.length > 0 || cell.text !== null || cell.error !== null) ? {
+        images: cell.images.map((target) => this.resolveImage(target, ctx.sourcePath)),
+        text: cell.text,
+        error: cell.error
+      } : null;
+      const key = hiddenKey(ctx.sourcePath, block);
       const label = runLabel(block.lang);
-      const draw = (status2, running, flash2) => renderRunBar({ status: status2, running, flash: flash2, label }, async () => {
-        const pending = draw(status2, true, null);
-        bar.replaceWith(pending);
-        bar = pending;
-        let now = status2;
-        try {
-          await this.queue.run(ctx.sourcePath, block.endLine);
-          const file = this.app.vault.getAbstractFileByPath(ctx.sourcePath);
-          if (isNote(file)) now = statusAfter((await this.app.vault.cachedRead(file)).split("\n"), block.endLine);
-        } catch (err) {
-          console.error("notebook:", err);
-        }
-        const done = draw(now, false, flashFor(now));
-        bar.replaceWith(done);
-        bar = done;
-      });
       const last = this.justFinished(ctx.sourcePath);
-      const status = cells.find((c) => c.endLine === block.endLine)?.status ?? null;
+      const status = cell?.status ?? null;
+      const draw = (bar) => renderCell({
+        bar,
+        output,
+        hidden: this.isHidden(key),
+        onToggle: (hidden) => this.setHidden(key, hidden),
+        onRun: async () => {
+          replace(draw({ status, running: true, flash: null, label }));
+          let now = status;
+          try {
+            await this.runTo(ctx.sourcePath, block.endLine, key);
+            const file = this.app.vault.getAbstractFileByPath(ctx.sourcePath);
+            if (isNote(file)) now = statusAfter((await this.app.vault.cachedRead(file)).split("\n"), block.endLine);
+          } catch (err) {
+            console.error("notebook:", err);
+          }
+          replace(draw({ status: now, running: false, flash: flashFor(now), label }));
+        }
+      });
       const flash = last && covers(last.until, block.endLine) ? flashFor(status) : null;
-      let bar = draw(status, false, flash);
-      pre.insertAdjacentElement("afterend", bar);
+      let current = draw(this.settings.showButtons ? { status, running: false, flash, label } : null);
+      const replace = (next) => {
+        current.replaceWith(next);
+        current = next;
+      };
+      pre.insertAdjacentElement("afterend", current);
     });
   }
   // Running
@@ -787,6 +885,7 @@ var NotebookPlugin = class extends import_obsidian3.Plugin {
       if (isNote(file)) await runNote(this.deps(file), path, until);
     } finally {
       this.finished.set(path, { at: Date.now(), until });
+      for (const key of this.reveals.take(path, until)) this.hidden.delete(key);
     }
   }
   deps(file) {
@@ -947,6 +1046,12 @@ ${String(err)}`, ERROR_MS);
         }
       });
     });
+    new import_obsidian3.Setting(containerEl).setName("Show output after a run").setDesc("When a block's Run to here is done, show that block's output if it was hidden.").addToggle(
+      (toggle) => toggle.setValue(settings.revealOnRun).onChange(async (value) => {
+        settings.revealOnRun = value;
+        await save();
+      })
+    );
     new import_obsidian3.Setting(containerEl).setName("Run buttons").setDesc("Show a Run to here button under each python and julia block.").addToggle(
       (toggle) => toggle.setValue(settings.showButtons).onChange(async (value) => {
         settings.showButtons = value;

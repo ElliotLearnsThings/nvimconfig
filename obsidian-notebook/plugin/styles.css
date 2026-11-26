@@ -15,25 +15,40 @@ body {
   --notebook-failed-rgb: 239 68 68;
 }
 
-/* ---- Run bar, under every python and julia block ---- */
-
-/* The second selector outranks Obsidian's display: block on every editor widget */
-.notebook-run-bar,
-.markdown-source-view.mod-cm6 .cm-content > .notebook-run-bar {
-  display: flex;
+body {
+  /* outcome flash after a run, and the output toggle fading in and out */
+  --notebook-flash-duration: 2000ms;
+  --notebook-fade-duration: 1000ms;
+  --notebook-hover-duration: 300ms;
 }
 
+/* ---- Cell under every python and julia block: bar, then the output box ---- */
+
+/* Padding, not margin: Obsidian resets the margins of editor widgets */
+.notebook-cell:has(> .notebook-output) {
+  padding-bottom: var(--size-4-3);
+}
+
+/* Output toggle on the left, status and run button on the right */
 .notebook-run-bar {
-  justify-content: flex-end;
+  display: flex;
+  justify-content: space-between;
   align-items: center;
   gap: var(--size-4-2);
   min-width: 0;
-  /* Room between the code block and the button. Padding, not margin: Obsidian
-     resets the margins of editor widgets */
+  /* room between the code block and the buttons */
   padding: var(--size-4-2) 0;
   font-size: var(--font-ui-smaller);
   line-height: 1;
   color: var(--text-muted);
+}
+
+.notebook-run-group {
+  display: flex;
+  order: 2;
+  align-items: center;
+  gap: var(--size-4-2);
+  min-width: 0;
 }
 
 .notebook-run-status {
@@ -57,14 +72,13 @@ body {
 }
 
 /* Specific enough to replace Obsidian's (mobile) button look */
-.notebook-run-bar button.notebook-run-button {
+.notebook-run-bar button.notebook-run-button,
+.notebook-run-bar button.notebook-output-toggle {
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
   gap: var(--size-2-3);
-  /* fits "Running…" too, so the button keeps its size when the label changes */
-  min-width: 8.5rem;
   height: 30px;
   margin: 0;
   padding: 0 var(--size-4-3);
@@ -77,21 +91,59 @@ body {
   line-height: 1;
   cursor: pointer;
   transition:
-    color 150ms ease,
-    border-color 150ms ease,
-    background-color 150ms ease;
+    color var(--notebook-hover-duration) ease,
+    border-color var(--notebook-hover-duration) ease,
+    background-color var(--notebook-hover-duration) ease;
 }
 
-.notebook-run-bar button.notebook-run-button:hover:not(:disabled) {
+.notebook-run-bar button.notebook-run-button {
+  /* fits "Running…" too, so the button keeps its size when the label changes */
+  min-width: 8.5rem;
+}
+
+.notebook-run-bar button.notebook-run-button:hover:not(:disabled),
+.notebook-run-bar button.notebook-output-toggle:hover:not(:disabled) {
   border-color: var(--background-modifier-border-hover);
   background-color: var(--background-modifier-hover);
   color: var(--text-normal);
 }
 
-.notebook-run-bar button.notebook-run-button:focus-visible {
+.notebook-run-bar button.notebook-run-button:focus-visible,
+.notebook-run-bar button.notebook-output-toggle:focus-visible {
   box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
 }
 
+/* The toggle shows as far as there is output to toggle */
+.notebook-run-bar button.notebook-output-toggle {
+  opacity: 1;
+  transition:
+    opacity var(--notebook-fade-duration) ease,
+    color var(--notebook-hover-duration) ease,
+    border-color var(--notebook-hover-duration) ease,
+    background-color var(--notebook-hover-duration) ease;
+}
+
+/* A new bar fades its toggle in rather than popping */
+@starting-style {
+  .notebook-run-bar button.notebook-output-toggle {
+    opacity: 0;
+  }
+}
+
+.notebook-run-bar[data-output="hidden"] button.notebook-output-toggle {
+  opacity: 0.6;
+}
+
+.notebook-run-bar[data-running] button.notebook-output-toggle {
+  opacity: 0.35;
+}
+
+.notebook-run-bar[data-output="none"] button.notebook-output-toggle {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* The toggle's opacity comes from the bar's data-output, not from being disabled */
 .notebook-run-bar button.notebook-run-button:disabled {
   cursor: progress;
   opacity: 1;
@@ -119,13 +171,13 @@ body {
   }
 }
 
-/* The outcome of the run that just covered the block, fading over duration-1000 */
+/* The outcome of the run that just covered the block, fading out */
 .notebook-run-bar button.notebook-run-button.is-flash-ok {
-  animation: notebook-flash-ok 1000ms ease-out;
+  animation: notebook-flash-ok var(--notebook-flash-duration) ease-out;
 }
 
 .notebook-run-bar button.notebook-run-button.is-flash-failed {
-  animation: notebook-flash-failed 1000ms ease-out;
+  animation: notebook-flash-failed var(--notebook-flash-duration) ease-out;
 }
 
 @keyframes notebook-flash-ok {
@@ -153,12 +205,16 @@ body {
   .notebook-spinner {
     animation-duration: 2s;
   }
+
+  .notebook-run-bar button.notebook-output-toggle {
+    transition: none;
+  }
 }
 
-/* ---- Output box: a code block with a green tint ---- */
+/* ---- Output box: a code block with a green tint, red when the block failed ---- */
 
-.notebook-output-cell {
-  padding-bottom: var(--size-4-3);
+.notebook-output[hidden] {
+  display: none;
 }
 
 .notebook-output {
@@ -210,11 +266,34 @@ body {
   font-size: var(--font-ui-smaller);
 }
 
-.notebook-output-plots + .notebook-output-text {
+.notebook-output-plots + .notebook-output-text,
+.notebook-output > * + .notebook-output-error {
   margin-top: var(--size-4-3);
 }
 
-.notebook-output pre.notebook-output-text {
+.notebook-output.is-error {
+  background-color: color-mix(in srgb, var(--code-background) 93%, rgb(var(--notebook-failed-rgb)));
+}
+
+/* Collapsed to the exception, open for the stack */
+.notebook-output-error > summary {
+  /* keep clear of the label */
+  margin-right: 4rem;
+  color: var(--notebook-failed);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.notebook-output-error > summary::marker {
+  color: var(--text-faint);
+}
+
+.notebook-output-error[open] > summary {
+  margin-bottom: var(--size-4-2);
+}
+
+.notebook-output pre.notebook-output-text,
+.notebook-output pre.notebook-output-trace {
   /* reading view gives every pre room for a copy button */
   min-height: 0;
   margin: 0;
@@ -225,7 +304,12 @@ body {
   overflow-wrap: anywhere;
 }
 
-.notebook-output pre.notebook-output-text code {
+.notebook-output pre.notebook-output-trace {
+  color: var(--text-muted);
+}
+
+.notebook-output pre.notebook-output-text code,
+.notebook-output pre.notebook-output-trace code {
   padding: 0;
   background: none;
   color: inherit;

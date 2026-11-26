@@ -24,6 +24,7 @@ import {
   MIN_AUTO_RUN_DELAY_MS,
   type NoteIO,
   type RunDeps,
+  Reveals,
   RunQueue,
   type Settings,
   type Until,
@@ -37,8 +38,8 @@ import {
   statusAfter,
   untilLineForCursor,
 } from "./core";
-import { type Host, notebookExtension, refreshEffect } from "./editor";
-import { flashFor, renderOutput, renderRunBar, runLabel } from "./ui";
+import { type Host, hiddenKey, notebookExtension, refreshEffect } from "./editor";
+import { type BarState, flashFor, renderCell, runLabel } from "./ui";
 
 function isNote(file: unknown): file is TFile {
   return file instanceof TFile && file.extension === "md";
@@ -59,6 +60,10 @@ export default class NotebookPlugin extends Plugin implements Host {
   private timers = new Map<string, number>();
   /** When each note's last run ended, and what it covered */
   private finished = new Map<string, { at: number; until: Until }>();
+  /** Blocks whose output the user hid (see hiddenKey); kept for the session */
+  private hidden = new Set<string>();
+  /** Blocks to show the output of when their run is done */
+  private reveals = new Reveals();
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -139,8 +144,18 @@ export default class NotebookPlugin extends Plugin implements Host {
     return last && Date.now() - last.at < FLASH_MS ? { until: last.until } : null;
   }
 
-  runTo(path: string, endLine: number): Promise<void> {
+  runTo(path: string, endLine: number, key?: string): Promise<void> {
+    if (key !== undefined && this.settings.revealOnRun) this.reveals.add(path, key, endLine);
     return this.queue.run(path, endLine);
+  }
+
+  isHidden(key: string): boolean {
+    return this.hidden.has(key);
+  }
+
+  setHidden(key: string, hidden: boolean): void {
+    if (hidden) this.hidden.add(key);
+    else this.hidden.delete(key);
   }
 
   resolveImage(target: string, sourcePath: string): string | null {
@@ -189,7 +204,7 @@ export default class NotebookPlugin extends Plugin implements Host {
     this.timers.set(file.path, timer);
   }
 
-  // Reading view: the same output box and bars as live preview
+  // Reading view: the same cell as live preview, under each code block
 
   private decorateReading(el: HTMLElement, ctx: MarkdownPostProcessorContext): void {
     const info = ctx.getSectionInfo(el);
@@ -198,54 +213,59 @@ export default class NotebookPlugin extends Plugin implements Host {
     const blocks = findCodeBlocks(info.text);
     const cells = outputCells(lines, blocks);
 
-    // Sections the notebook wrote: the one holding the first output becomes the
-    // box, the rest (comments, ![answer], the printed output's code block) go
-    const cell = cells.find((c) => c.from <= info.lineStart && info.lineStart <= c.to);
-    if (cell) {
-      if (cell.head !== null && info.lineStart <= cell.head && cell.head <= info.lineEnd) {
-        el.empty();
-        el.appendChild(
-          renderOutput({
-            images: cell.images.map((target) => this.resolveImage(target, ctx.sourcePath)),
-            text: cell.text,
-          }),
-        );
-      } else {
-        el.addClass("notebook-hidden");
-      }
+    // What the notebook wrote (comments, plots, ![answer], printed output,
+    // errors) is drawn by the cell under the code block instead
+    if (cells.some((c) => c.from <= info.lineStart && info.lineStart <= c.to)) {
+      el.addClass("notebook-hidden");
       return;
     }
 
-    if (!this.settings.showButtons) return;
     const pres = Array.from(el.querySelectorAll("pre"));
     const inSection = blocks.filter((b) => b.startLine >= info.lineStart && b.endLine <= info.lineEnd);
     inSection.forEach((block, k) => {
       const pre = pres[k];
       if (!pre) return;
+      const cell = cells.find((c) => c.endLine === block.endLine);
+      const output =
+        cell && (cell.images.length > 0 || cell.text !== null || cell.error !== null)
+          ? {
+              images: cell.images.map((target) => this.resolveImage(target, ctx.sourcePath)),
+              text: cell.text,
+              error: cell.error,
+            }
+          : null;
+      const key = hiddenKey(ctx.sourcePath, block);
       const label = runLabel(block.lang);
-      const draw = (status: string | null, running: boolean, flash: "ok" | "failed" | null): HTMLElement =>
-        renderRunBar({ status, running, flash, label }, async () => {
-          const pending = draw(status, true, null);
-          bar.replaceWith(pending);
-          bar = pending;
-          let now = status;
-          try {
-            await this.queue.run(ctx.sourcePath, block.endLine);
-            // The view redraws when the run changed the note; this covers the rest
-            const file = this.app.vault.getAbstractFileByPath(ctx.sourcePath);
-            if (isNote(file)) now = statusAfter((await this.app.vault.cachedRead(file)).split("\n"), block.endLine);
-          } catch (err) {
-            console.error("notebook:", err);
-          }
-          const done = draw(now, false, flashFor(now));
-          bar.replaceWith(done);
-          bar = done;
-        });
       const last = this.justFinished(ctx.sourcePath);
-      const status = cells.find((c) => c.endLine === block.endLine)?.status ?? null;
+      const status = cell?.status ?? null;
+
+      const draw = (bar: BarState | null): HTMLElement =>
+        renderCell({
+          bar,
+          output,
+          hidden: this.isHidden(key),
+          onToggle: (hidden) => this.setHidden(key, hidden),
+          onRun: async () => {
+            replace(draw({ status, running: true, flash: null, label }));
+            let now = status;
+            try {
+              await this.runTo(ctx.sourcePath, block.endLine, key);
+              // The view redraws when the run changed the note; this covers the rest
+              const file = this.app.vault.getAbstractFileByPath(ctx.sourcePath);
+              if (isNote(file)) now = statusAfter((await this.app.vault.cachedRead(file)).split("\n"), block.endLine);
+            } catch (err) {
+              console.error("notebook:", err);
+            }
+            replace(draw({ status: now, running: false, flash: flashFor(now), label }));
+          },
+        });
       const flash = last && covers(last.until, block.endLine) ? flashFor(status) : null;
-      let bar = draw(status, false, flash);
-      pre.insertAdjacentElement("afterend", bar);
+      let current = draw(this.settings.showButtons ? { status, running: false, flash, label } : null);
+      const replace = (next: HTMLElement) => {
+        current.replaceWith(next);
+        current = next;
+      };
+      pre.insertAdjacentElement("afterend", current);
     });
   }
 
@@ -257,6 +277,8 @@ export default class NotebookPlugin extends Plugin implements Host {
       if (isNote(file)) await runNote(this.deps(file), path, until);
     } finally {
       this.finished.set(path, { at: Date.now(), until });
+      // The queue redraws the editors once this returns
+      for (const key of this.reveals.take(path, until)) this.hidden.delete(key);
     }
   }
 
@@ -453,6 +475,15 @@ class NotebookSettingTab extends PluginSettingTab {
           }
         });
       });
+    new Setting(containerEl)
+      .setName("Show output after a run")
+      .setDesc("When a block's Run to here is done, show that block's output if it was hidden.")
+      .addToggle((toggle) =>
+        toggle.setValue(settings.revealOnRun).onChange(async (value) => {
+          settings.revealOnRun = value;
+          await save();
+        }),
+      );
     new Setting(containerEl)
       .setName("Run buttons")
       .setDesc("Show a Run to here button under each python and julia block.")

@@ -164,6 +164,7 @@ describe("plugin against the real server", { skip, timeout: 180_000 }, () => {
     const n = note("Folder/Fail.md", '```python\nraise ValueError("boom")\n```\n');
     await runNote(n.deps, "Folder/Fail.md");
     assert.ok(n.text().includes("<!-- notebook-status: failed: ValueError: boom -->"));
+    assert.match(n.text(), /<!-- notebook-error -->\n```text\nTraceback \(most recent call last\):\n  block line 1, in <module>\n[\s\S]*ValueError: boom\n```\n<!-- \/notebook-error -->/);
     assert.equal(n.notices.length, 1);
     assert.match(n.notices[0], /^notebook: block 1 failed\n[\s\S]*ValueError: boom$/);
   });

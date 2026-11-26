@@ -51,8 +51,16 @@ print("x is still", x)
 ```'''
 
 PY_FAIL = '''```python
-raise ValueError("boom")
+def explode():
+    raise ValueError("boom")
+
+explode()
 ```'''
+
+JL_FAIL = """```julia
+println("about to fail")
+sqrt(-1.0)
+```"""
 
 JL_PLOT = """```julia
 struct Dot end  # anything showable as image/png is plotted, like a Plots figure
@@ -155,6 +163,45 @@ def test_failure_is_reported_and_later_blocks_skipped(env):
     assert "ValueError: boom" in errors[0]
 
 
+def test_failure_writes_the_trimmed_stack_into_the_note(env):
+    vault, client, _ = env
+    note = write_note(vault, PY_FAIL, PY_SECOND)
+
+    content = run(client)["content"]
+
+    expected = (
+        "<!-- notebook-status: failed: ValueError: boom -->\n"
+        "<!-- notebook-error -->\n"
+        "```text\n"
+        "Traceback (most recent call last):\n"
+        "  block line 4, in <module>\n"
+    )
+    assert expected in content, content
+    assert "  block line 2, in explode\n" in content
+    assert "ValueError: boom\n```\n<!-- /notebook-error -->" in content
+    assert "_runner.py" not in content  # the runner's own frames are left out
+    assert content.count("<!-- notebook-error -->") == 1  # not for the skipped block
+
+    # fixed: its error goes and its output comes; the next block now runs and
+    # gets its own error (x is never defined)
+    note.write_text(content.replace('    raise ValueError("boom")', '    print("fine")'))
+    content = run(client)["content"]
+    assert "ValueError" not in content
+    assert "```text\nfine\n```" in content
+    assert content.count("<!-- notebook-error -->") == 1
+    assert "NameError: name 'x' is not defined\n```\n<!-- /notebook-error -->" in content
+
+
+def test_run_to_line_keeps_the_errors_of_blocks_it_does_not_run(env):
+    vault, client, _ = env
+    note = write_note(vault, PY_SECOND.replace("x is still", "first"), PY_FAIL)
+    note.write_text(run(client)["content"])
+    assert "<!-- notebook-error -->" in note.read_text()
+
+    content = run(client, closing_fence(note.read_text(), 1))["content"]
+    assert content.count("<!-- notebook-error -->") == 1
+
+
 @needs_julia
 def test_julia_output_and_plot_are_injected(env):
     vault, client, data = env
@@ -170,6 +217,21 @@ def test_julia_output_and_plot_are_injected(env):
     assert image["name"].startswith("jl-")
     assert base64.b64decode(image["data"]) == PNG
     assert body["ran"] == {"python": 0, "julia": 1}
+
+
+@needs_julia
+def test_julia_failure_writes_the_error_into_the_note(env):
+    vault, client, _ = env
+    write_note(vault, JL_FAIL)
+
+    body = run(client)
+
+    content = body["content"]
+    assert "<!-- notebook-status: failed: line 2: DomainError with -1.0: -->" in content, content
+    error = content.split("<!-- notebook-error -->\n", 1)[1].split("<!-- /notebook-error -->", 1)[0]
+    assert error.startswith("```text\nDomainError with -1.0:\n")
+    assert "@ block:2" in error  # the block file's path is replaced
+    assert "notebook_julia" not in error
 
 
 @needs_julia
