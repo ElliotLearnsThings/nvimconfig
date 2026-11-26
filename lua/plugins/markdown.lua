@@ -28,6 +28,8 @@ return {
 			image = {
 				enabled = true,
 				doc = { inline = true },
+				-- pdf: opened by config/pdf instead
+				formats = { "png", "jpg", "jpeg", "gif", "bmp", "webp", "tiff", "heic", "avif", "mp4", "mov", "avi", "mkv", "webm", "icns" },
 			},
 		},
 		config = function(_, opts)

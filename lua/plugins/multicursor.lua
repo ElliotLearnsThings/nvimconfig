@@ -6,19 +6,25 @@
 --
 -- multicursor-mappings.nvim adds convenience maps on top:
 --   <M-n> / <M-S-n>  cursor here, jump to next / prev match of word or selection
---   {Visual}<M-a>    cursor at every match of the selection
 --   <M-m>            jump back to the previous cursor and remove it
 --   <M-=>            toggle follow mode
 --   <Esc>, <M-i>     clear cursors
 --
--- Its Normal-mode <M-a>, <M-j>, <M-k> are shadowed by buf_switch_2 (<A-a>..<A-l>),
--- which is required after lazy.setup. Core equivalents: zq* (every match of the
--- word), Qj / Qk, or V{motion}Q (a cursor per line).
+-- Its <M-a> maps (Normal and Visual) are deleted in `config` so <A-a> belongs to
+-- bufswitch alone. The higher priority loads this before bufswitch, whose <A-a>..<A-l>
+-- then win over <M-j> / <M-k>. Core equivalents: zq* (every match of the word),
+-- Qj / Qk, or V{motion}Q (a cursor per line).
 
 return {
 	{
 		"jceb/multicursor-mappings.nvim",
 		cond = vim.fn.has("nvim-0.13") == 1,
+		priority = 60, -- before bufswitch.nvim (default 50)
+		config = function()
+			for _, mode in ipairs({ "n", "x" }) do
+				pcall(vim.keymap.del, mode, "<M-a>")
+			end
+		end,
 		init = function()
 			-- vim.api.nvim_mcursor was dropped from nightly in favour of setting extmarks
 			-- in the "nvim.multicursor" namespace (neovim#42156), but the plugin still

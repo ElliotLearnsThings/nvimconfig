@@ -1,0 +1,152 @@
+@page {
+  margin: 18mm 16mm 20mm;
+  @bottom-center {
+    content: counter(page) " / " counter(pages);
+    font: 9pt var(--serif);
+    color: #666;
+  }
+}
+
+:root {
+  /* Liberation Serif and Nimbus Roman are metric-compatible stand-ins. */
+  --serif: "Times New Roman", Times, "Liberation Serif", "Nimbus Roman", serif;
+}
+
+html {
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+body {
+  font: 11pt/1.5 var(--serif);
+  color: #111;
+  margin: 0;
+}
+
+pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: #f6f8fa;
+  font: 9.5pt/1.4 monospace;
+  padding: 0.6em 0.8em;
+  border-radius: 4px;
+}
+
+pre code {
+  font: inherit;
+  background: none;
+  padding: 0;
+}
+
+code {
+  font-family: monospace;
+}
+
+/* Not every svg: KaTeX draws tall brackets, roots and arrows with inline ones. */
+img,
+figure,
+figure.mermaid svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0.8em auto;
+}
+
+img,
+figure,
+.katex-display,
+table,
+.nb-stdout {
+  break-inside: avoid;
+}
+
+.fig {
+  display: block;
+  margin: 0.8em 0;
+  text-align: center;
+  break-inside: avoid;
+}
+
+.fig img {
+  margin: 0 auto 0.3em;
+}
+
+.caption {
+  display: block;
+  font-size: 0.9em;
+  color: #444;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  break-after: avoid;
+}
+
+.page {
+  break-after: page;
+}
+
+.page:last-child {
+  break-after: auto;
+}
+
+.page.center {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+}
+
+.page.center table {
+  margin-inline: auto;
+}
+
+.page.center :is(ul, ol) {
+  display: inline-block;
+  text-align: left;
+}
+
+table {
+  border-collapse: collapse;
+  margin: 0.8em 0;
+}
+
+th,
+td {
+  border: 1px solid #ccc;
+  padding: 0.3em 0.6em;
+}
+
+thead {
+  display: table-header-group;
+}
+
+blockquote {
+  margin: 0.8em 0;
+  padding-left: 1em;
+  border-left: 3px solid #ddd;
+  color: #444;
+}
+
+.nb-stdout {
+  border-left: 3px solid #bbb;
+  background: #fafafa;
+}
+
+.nb-stdout::before {
+  content: "Out";
+  display: block;
+  font: 8pt var(--serif);
+  color: #888;
+}
+
+.mermaid-error {
+  color: #b00;
+}
+
+.task-list-item {
+  list-style: none;
+}

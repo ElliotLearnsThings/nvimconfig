@@ -217,26 +217,69 @@ vim.lsp.enable('julials')
 
 -- JAVA --
 
+-- jdtls only knows the JDK it runs on, so a project whose Gradle toolchain asks
+-- for another version is compiled against that one instead. Register the system
+-- JDKs and the toolchains Gradle downloads into ~/.gradle/jdks, each named after
+-- the version in its `release` file (JavaSE-24, JavaSE-1.8, ...).
+local function java_runtimes()
+	local runtimes, seen = {}, {}
+	local homes = vim.fn.glob("/usr/lib/jvm/java-*", false, true)
+	vim.list_extend(homes, vim.fn.glob("~/.gradle/jdks/*", false, true))
+	for _, home in ipairs(homes) do
+		local release = home .. "/release"
+		if vim.fn.filereadable(release) == 1 then
+			local version = table.concat(vim.fn.readfile(release), "\n"):match('JAVA_VERSION="([^"]+)"')
+			local major = version and (version:match("^1%.%d+") or version:match("^%d+"))
+			if major and not seen[major] then
+				seen[major] = true
+				table.insert(runtimes, { name = "JavaSE-" .. major, path = home })
+			end
+		end
+	end
+	return runtimes
+end
+
+-- Neovim leaves LSP file watching off on Linux, so jdtls never hears that a
+-- build file changed and keeps its old project model. Turn it on for jdtls only;
+-- Neovim watches with inotifywait when that is installed.
+local jdtls_capabilities = vim.tbl_deep_extend("force", capabilities, {
+	workspace = { didChangeWatchedFiles = { dynamicRegistration = true } },
+})
+
 vim.lsp.config['jdtls'] = {
-	-- This command must be customized to your system, as JDTLS is not typically in the PATH.
-	-- If using mason.nvim, the command below should work out of the box.
-	cmd = { "jdtls" },
+	-- The jdtls launcher names its workspace after the folder Neovim was started in,
+	-- so projects in same-named folders, or a jdtls started by hand in that folder,
+	-- share one workspace. Key it on the full project root instead.
+	cmd = function(dispatchers, config)
+		local root = config.root_dir or vim.fn.getcwd()
+		local data_dir = ("%s/jdtls/%s-%s"):format(
+			vim.fn.stdpath("cache"), vim.fs.basename(root), vim.fn.sha256(root):sub(1, 8))
+		return vim.lsp.rpc.start({ "jdtls", "-data", data_dir }, dispatchers, {
+			cwd = config.cmd_cwd,
+			env = config.cmd_env,
+			detached = config.detached,
+		})
+	end,
 	filetypes = { "java" },
-	capabilities = capabilities,
+	capabilities = jdtls_capabilities,
 	-- Not a root_dir function: vim.lsp.config calls it as (bufnr, on_dir), and an error
-	-- there aborts the FileType autocmd and the :edit with it, so BufEnter never fires
-	root_markers = { "pom.xml", "build.gradle", ".gradle", ".git" },
+	-- there aborts the FileType autocmd and the :edit with it, so BufEnter never fires.
+	-- Earlier groups win, so in a multi-project build the folder holding
+	-- settings.gradle(.kts) is the root, not a subproject with its own build.gradle.kts.
+	root_markers = {
+		{ "gradlew", "settings.gradle", "settings.gradle.kts", "mvnw", ".git" },
+		{ "build.gradle", "build.gradle.kts", "pom.xml" },
+	},
 	settings = {
-		-- Optional: Configure Java-specific settings here.
-		-- For example, setting the Java home directory
 		java = {
-			home = "/usr/lib/jvm/java-17-openjdk", -- Replace with your JDK path
+			configuration = {
+				-- jdtls asks before re-importing an edited build file, through a request
+				-- Neovim has no handler for, so the question is dropped and the edit never
+				-- reaches the project model. "automatic" re-imports without asking.
+				updateBuildConfiguration = "automatic",
+				runtimes = java_runtimes(),
+			},
 		},
-		-- Optional: Enable/disable specific features.
-		-- For example, to set compiler options
-		extendedClientCapabilities = {
-			classFileContentsSupport = true
-		}
 	},
 	on_attach = function(client, bufnr)
 		-- Enable autocompletion from JDTLS
