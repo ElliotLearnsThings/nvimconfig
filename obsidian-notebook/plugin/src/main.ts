@@ -38,7 +38,7 @@ import {
   statusAfter,
   untilLineForCursor,
 } from "./core";
-import { type Host, hiddenKey, notebookExtension, refreshEffect } from "./editor";
+import { type Host, hiddenKey, notebookExtension, outputView, refreshEffect } from "./editor";
 import { type BarState, flashFor, renderCell, runLabel } from "./ui";
 
 function isNote(file: unknown): file is TFile {
@@ -226,14 +226,7 @@ export default class NotebookPlugin extends Plugin implements Host {
       const pre = pres[k];
       if (!pre) return;
       const cell = cells.find((c) => c.endLine === block.endLine);
-      const output =
-        cell && (cell.images.length > 0 || cell.text !== null || cell.error !== null)
-          ? {
-              images: cell.images.map((target) => this.resolveImage(target, ctx.sourcePath)),
-              text: cell.text,
-              error: cell.error,
-            }
-          : null;
+      const output = cell ? outputView(cell, ctx.sourcePath, this) : null;
       const key = hiddenKey(ctx.sourcePath, block);
       const label = runLabel(block.lang);
       const last = this.justFinished(ctx.sourcePath);

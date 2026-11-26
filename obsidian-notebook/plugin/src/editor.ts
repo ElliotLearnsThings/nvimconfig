@@ -91,7 +91,8 @@ class CellWidget extends WidgetType {
   }
 }
 
-function outputView(cell: OutputCell, path: string | null, host: Host): OutputView | null {
+/** What the output box of a cell shows; null when there is nothing to show */
+export function outputView(cell: OutputCell, path: string | null, host: Pick<Host, "resolveImage">): OutputView | null {
   if (cell.images.length === 0 && cell.text === null && cell.error === null) return null;
   return {
     images: cell.images.map((target) => (path === null ? null : host.resolveImage(target, path))),
