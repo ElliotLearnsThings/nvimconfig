@@ -34,6 +34,9 @@ const warn = (msg) => process.stderr.write("md2pdf: warn: " + msg + "\n");
 //   ![center](1,3-4)  centre the content of pages 1, 3 and 4
 //   ![center]         centre the page the directive is on
 // Pages are counted by those breaks: page 1 runs up to the first ![new-page].
+//
+// Obsidian's syntax works too, matching the vault's pdf-export snippet: `---`,
+// H1 and H2 break pages (see style.css) and `> [!center]` is a centred page.
 const PAGE_MARK = "<!--md2pdf-page-->";
 
 function parsePages(spec, centered) {
@@ -49,7 +52,26 @@ function parsePages(spec, centered) {
   }
 }
 
-function preprocess(src, centered) {
+// Obsidian's `cssclasses` (or legacy `cssclass`) frontmatter key, as an inline
+// list, a block list or a single value. Lands on <body>, as in Obsidian, so the
+// pdf-export snippet's per-note opt-outs (e.g. no-pagebreaks) work here too.
+function cssClasses(front) {
+  const out = [];
+  const lines = front.split("\n");
+  for (let j = 0; j < lines.length; j++) {
+    const m = lines[j].match(/^cssclass(?:es)?\s*:\s*(.*)$/);
+    if (!m) continue;
+    const v = m[1].trim();
+    if (v === "") {
+      while (j + 1 < lines.length && /^\s*-\s*/.test(lines[j + 1])) out.push(lines[++j].replace(/^\s*-\s*/, ""));
+    } else {
+      out.push(...v.replace(/^\[|\]$/g, "").split(/[,\s]+/));
+    }
+  }
+  return out.map((c) => c.trim().replace(/^["']|["']$/g, "")).filter((c) => /^[\w-]+$/.test(c));
+}
+
+function preprocess(src, centered, classes) {
   const lines = src.replace(/\r\n/g, "\n").split("\n");
   const out = [];
   let fence = null;
@@ -61,6 +83,7 @@ function preprocess(src, centered) {
   if (lines[0] && /^---\s*$/.test(lines[0])) {
     for (let j = 1; j < lines.length; j++) {
       if (/^(---|\.\.\.)\s*$/.test(lines[j])) {
+        classes.push(...cssClasses(lines.slice(1, j).join("\n")));
         i = j + 1;
         break;
       }
@@ -134,6 +157,52 @@ const md = new MarkdownIt({
   .use(taskLists)
   .use(footnote);
 
+// Obsidian callouts: a blockquote whose first line is `[!type] optional title`
+// becomes <div class="callout" data-callout="type">, so the same selectors as
+// Obsidian's snippets apply. `> [!center]` is a page of its own, centred (see
+// style.css); other types get a title line. Runs before inline parsing, so the
+// title and the rest of the first paragraph are still parsed as markdown.
+md.core.ruler.after("block", "obsidian_callout", (state) => {
+  const toks = state.tokens;
+  for (let i = 0; i < toks.length; i++) {
+    const open = toks[i];
+    if (open.type !== "blockquote_open") continue;
+    const para = toks[i + 1];
+    const inline = toks[i + 2];
+    if (!para || para.type !== "paragraph_open" || !inline || inline.type !== "inline") continue;
+    const nl = inline.content.indexOf("\n");
+    const first = nl < 0 ? inline.content : inline.content.slice(0, nl);
+    const m = first.match(/^\[!([\w-]+)\][+-]?\s*(.*)$/);
+    if (!m) continue;
+    const type = m[1].toLowerCase();
+    let depth = 0;
+    for (let j = i; j < toks.length; j++) {
+      if (toks[j].type === "blockquote_open") depth++;
+      else if (toks[j].type === "blockquote_close" && --depth === 0) {
+        toks[j].tag = "div";
+        break;
+      }
+    }
+    open.tag = "div";
+    open.attrSet("class", "callout");
+    open.attrSet("data-callout", type);
+    const rest = nl < 0 ? "" : inline.content.slice(nl + 1);
+    if (rest.trim()) inline.content = rest;
+    else toks.splice(i + 1, 3);
+    if (type !== "center") {
+      const t0 = new state.Token("paragraph_open", "div", 1);
+      t0.attrSet("class", "callout-title");
+      t0.block = true;
+      const t1 = new state.Token("inline", "", 0);
+      t1.content = m[2] || type.charAt(0).toUpperCase() + type.slice(1);
+      t1.children = [];
+      const t2 = new state.Token("paragraph_close", "div", -1);
+      t2.block = true;
+      toks.splice(i + 1, 0, t0, t1, t2);
+    }
+  }
+});
+
 // ![name](src) prints the name under the image. The name is rendered as
 // inline markdown, so it can hold math or emphasis; an empty one adds nothing.
 const defaultImage = md.renderer.rules.image;
@@ -186,7 +255,8 @@ async function renderMermaid(tokens) {
 
 async function main() {
   const centered = new Set();
-  const src = preprocess(fs.readFileSync(cfg.input, "utf8"), centered);
+  const classes = [];
+  const src = preprocess(fs.readFileSync(cfg.input, "utf8"), centered, classes);
   const env = {};
   const tokens = md.parse(src, env);
   const mermaidErrors = await renderMermaid(tokens);
@@ -241,7 +311,7 @@ async function main() {
 <style>@page{size:${cfg.paper}}</style>
 <style>${css}</style>
 </head>
-<body>
+<body class="${classes.join(" ")}">
 <main>
 ${body}
 </main>

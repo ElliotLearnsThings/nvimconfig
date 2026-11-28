@@ -10,9 +10,31 @@ M.opts = {
   paper = "A4",
   open = "vsplit", -- "vsplit" | "tab" | "current"
   keymap = "<leader>me",
-  browser = "chromium",
+  browser = nil, -- nil: first of BROWSERS found
   mermaid_theme = "default",
 }
+
+-- Termux's build first: on Android kernels with a 39-bit address space, desktop
+-- arm64 chromium (e.g. Debian's, inside proot) dies with SIGTRAP before it can
+-- print, while the Android build runs fine from inside the proot as well.
+local BROWSERS = {
+  "/data/data/com.termux/files/usr/bin/chromium-browser",
+  "chromium",
+  "chromium-browser",
+  "google-chrome",
+}
+
+local function browser()
+  if M.opts.browser then
+    return M.opts.browser
+  end
+  for _, b in ipairs(BROWSERS) do
+    if vim.fn.executable(b) == 1 then
+      return b
+    end
+  end
+  return "chromium"
+end
 
 local plugin_dir = vim.fs.dirname(debug.getinfo(1, "S").source:sub(2))
 
@@ -235,12 +257,16 @@ local function print_pdf(job)
   profile = profile or (vim.fn.tempname() .. "-chromium")
   local tmp = job.dir .. "/out.tmp.pdf"
   local cmd = {
-    M.opts.browser, "--headless", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+    browser(), "--headless", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
     "--disable-extensions", "--user-data-dir=" .. profile, "--allow-file-access-from-files",
     "--no-pdf-header-footer", "--run-all-compositor-stages-before-draw", "--virtual-time-budget=5000",
     "--generate-pdf-document-outline", "--print-to-pdf=" .. tmp,
-    vim.uri_from_fname(job.dir .. "/index.html"),
   }
+  -- chromium refuses to start as root (e.g. proot) unless the sandbox is off.
+  if uv.getuid() == 0 then
+    table.insert(cmd, 2, "--no-sandbox")
+  end
+  table.insert(cmd, vim.uri_from_fname(job.dir .. "/index.html"))
   sys(job, cmd, { timeout = 60000 }, function(res)
     if vim.fn.getfsize(tmp) <= 0 then
       return fail(job, "chromium produced no PDF (exit " .. res.code .. ")", res.stderr)

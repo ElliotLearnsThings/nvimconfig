@@ -150,3 +150,98 @@ blockquote {
 .task-list-item {
   list-style: none;
 }
+
+/* ---------------------------------------------------------------------------
+   Obsidian parity: mirrors the vault's .obsidian/snippets/pdf-export.css, so a
+   note exports the same from Obsidian and from here.
+   1. `---`, H1 and H2 start a new page. An H2 right after an H1 stays on its
+      page; a heading right after `---` breaks once. Opt out per note with
+      frontmatter `cssclasses: [no-pagebreaks]`.
+   2. `> [!center]` is a page of its own, centred both ways.
+   ------------------------------------------------------------------------- */
+
+hr {
+  break-after: page;
+  border: 0;
+  height: 0;
+  margin: 0;
+  visibility: hidden;
+}
+
+h1,
+h2 {
+  break-before: page;
+}
+
+h1 + h2,
+hr + :is(h1, h2) {
+  break-before: auto;
+}
+
+.no-pagebreaks :is(h1, h2) {
+  break-before: auto;
+}
+
+.no-pagebreaks hr {
+  break-after: auto;
+  visibility: visible;
+  height: auto;
+  border-top: 1px solid #ccc;
+  margin: 2em 0;
+}
+
+.callout {
+  margin: 0.8em 0;
+  padding: 0.6em 1em;
+  border-left: 3px solid #8aa4d6;
+  background: #f4f7fc;
+  break-inside: avoid;
+}
+
+.callout-title {
+  font-weight: bold;
+  margin-bottom: 0.3em;
+}
+
+.callout > :first-child {
+  margin-top: 0;
+}
+
+.callout > :last-child {
+  margin-bottom: 0;
+}
+
+.callout[data-callout="center"] {
+  break-before: page;
+  break-after: page;
+  /* 100vh is the printable page height; the slack keeps a rounding error from
+     spilling onto a blank extra page. */
+  height: calc(100vh - 4px);
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 0.75em;
+  text-align: center;
+}
+
+.callout[data-callout="center"] > * {
+  margin: 0;
+}
+
+/* It already breaks after itself: a `---` right after it would leave a blank
+   page, and a heading right after it (or after that `---`) must not break again. */
+.callout[data-callout="center"] + hr {
+  display: none;
+}
+
+.callout[data-callout="center"] + :is(h1, h2),
+.callout[data-callout="center"] + hr + :is(h1, h2),
+.callout[data-callout="center"] :is(h1, h2) {
+  break-before: auto;
+}
